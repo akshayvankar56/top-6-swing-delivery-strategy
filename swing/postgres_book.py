@@ -70,9 +70,44 @@ class PostgresPaperBook:
                         volume BIGINT NOT NULL, source TEXT NOT NULL, PRIMARY KEY(symbol,ts))""")
                     cur.execute("""CREATE TABLE IF NOT EXISTS swing_private.market_instruments(
                         symbol TEXT PRIMARY KEY, token TEXT NOT NULL, last_sync_at TIMESTAMPTZ NOT NULL)""")
+                    cur.execute("""CREATE TABLE IF NOT EXISTS swing_private.integration_secrets(
+                        name TEXT PRIMARY KEY, ciphertext TEXT NOT NULL, saved_at TIMESTAMPTZ NOT NULL DEFAULT now())""")
+                    cur.execute("""CREATE TABLE IF NOT EXISTS swing_private.research_universe(
+                        symbol TEXT PRIMARY KEY, token TEXT NOT NULL, sector TEXT,
+                        source TEXT NOT NULL, source_date DATE NOT NULL, last_attempt TIMESTAMPTZ)""")
+                    cur.execute("ALTER TABLE swing_private.research_universe ADD COLUMN IF NOT EXISTS last_attempt TIMESTAMPTZ")
+                    cur.execute("""CREATE TABLE IF NOT EXISTS swing_private.quote_snapshots(
+                        symbol TEXT PRIMARY KEY, price DOUBLE PRECISION NOT NULL,
+                        quote_time TIMESTAMPTZ NOT NULL, checked_at TIMESTAMPTZ NOT NULL)""")
+                    cur.execute("""CREATE TABLE IF NOT EXISTS swing_private.automation_state(
+                        id INTEGER PRIMARY KEY CHECK(id=1), last_started TIMESTAMPTZ,
+                        last_finished TIMESTAMPTZ, last_error TEXT, last_universe_attempt TIMESTAMPTZ,
+                        last_research_run TIMESTAMPTZ, report JSONB)""")
+                    cur.execute("INSERT INTO swing_private.automation_state(id) VALUES(1) ON CONFLICT DO NOTHING")
         except Exception as error:
             self.db.close()
             raise StorageConnectionError(safe_connection_reason(error)) from None
+
+    def save_secret(self, name: str, ciphertext: str) -> None:
+        if name != "kotak_consumer_key":
+            raise ValueError("unsupported secret")
+        with self.db.cursor() as cur:
+            cur.execute("""INSERT INTO swing_private.integration_secrets(name,ciphertext) VALUES(%s,%s)
+                ON CONFLICT(name) DO UPDATE SET ciphertext=excluded.ciphertext,saved_at=now()""", (name, ciphertext))
+
+    def load_secret(self, name: str) -> str | None:
+        if name != "kotak_consumer_key":
+            raise ValueError("unsupported secret")
+        with self.db.cursor() as cur:
+            cur.execute("SELECT ciphertext FROM swing_private.integration_secrets WHERE name=%s", (name,))
+            row = cur.fetchone()
+        return row["ciphertext"] if row else None
+
+    def delete_secret(self, name: str) -> None:
+        if name != "kotak_consumer_key":
+            raise ValueError("unsupported secret")
+        with self.db.cursor() as cur:
+            cur.execute("DELETE FROM swing_private.integration_secrets WHERE name=%s", (name,))
 
     def save_market_candles(self, symbol: str, token: str, bars: list[Candle], synced_at: datetime) -> None:
         if not valid_symbol(symbol) or not token.isdigit() or not bars or synced_at.tzinfo is None:
@@ -108,6 +143,19 @@ class PostgresPaperBook:
                 WHERE symbol=%s ORDER BY ts""", (symbol,))
             rows = cur.fetchall()
         return [Candle(r["ts"].astimezone(IST), r["open"], r["high"], r["low"], r["close"], r["volume"]) for r in rows]
+
+    def latest_quote_snapshots(self) -> dict[str, dict]:
+        with self.db.cursor() as cur:
+            cur.execute("SELECT symbol,price,quote_time,checked_at FROM swing_private.quote_snapshots")
+            return {row["symbol"]: row for row in cur.fetchall()}
+
+    def save_quote_snapshots(self, quotes: list[dict], checked_at: datetime) -> None:
+        with self.db.cursor() as cur:
+            cur.executemany("""INSERT INTO swing_private.quote_snapshots(symbol,price,quote_time,checked_at)
+                VALUES(%s,%s,%s,%s) ON CONFLICT(symbol) DO UPDATE SET price=excluded.price,
+                quote_time=excluded.quote_time,checked_at=excluded.checked_at
+                WHERE quote_snapshots.quote_time <= excluded.quote_time""",
+                [(q["symbol"], q["price"], datetime.fromisoformat(q["quote_time"]), checked_at) for q in quotes])
 
     def state(self) -> dict:
         with self.db.cursor() as cur:

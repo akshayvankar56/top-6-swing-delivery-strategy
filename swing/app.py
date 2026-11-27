@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import asyncio
 import base64
 import binascii
 import hmac
@@ -18,12 +19,50 @@ from .live import QuoteStore
 from .research import chronological_validation, confirmed_swings
 from .settings import load_config
 from .market import KotakMarketData
+from .credentials import decrypt_key, encrypt_key
 from .storage import UnavailablePaperBook, open_book, storage_mode
+from .automation import automation_status, run_cycle
 
 app = FastAPI(title="Swing Intelligence — Paper Only", version="0.1.0")
 DATA = Path(os.getenv("SWING_DATA", "data"))
 CONFIG = load_config()
 BOOK = open_book(os.getenv("SWING_DB", str(DATA / "swing.sqlite3")), initial_cash=CONFIG["virtual_capital_inr"])
+
+
+@app.on_event("startup")
+async def start_research_worker():
+    if os.getenv("SWING_PUBLIC_MODE") != "1" or storage_mode() != "supabase_postgres":
+        return
+    async def loop():
+        while True:
+            try:
+                await asyncio.to_thread(run_cycle)
+            except Exception:
+                pass  # Status is retained in the private database when possible.
+            await asyncio.sleep(30 * 60)
+    app.state.research_task = asyncio.create_task(loop())
+
+
+@app.on_event("shutdown")
+async def stop_research_worker():
+    task = getattr(app.state, "research_task", None)
+    if task:
+        task.cancel()
+
+
+def saved_kotak_key(book=None) -> str | None:
+    book = book or BOOK
+    if not hasattr(book, "load_secret") or not os.getenv("SWING_PUBLIC_PASSWORD"):
+        return None
+    try:
+        encoded = book.load_secret("kotak_consumer_key")
+        return decrypt_key(encoded, os.environ["SWING_PUBLIC_PASSWORD"]) if encoded else None
+    except Exception:
+        return None
+
+
+def configured_kotak_key(book=None) -> str | None:
+    return saved_kotak_key(book) or os.getenv("KOTAK_CONSUMER_KEY")
 
 
 @app.middleware("http")
@@ -55,6 +94,11 @@ def public_health():
     return {"ok": True}
 
 
+@app.get("/api/automation")
+def research_automation():
+    return automation_status(BOOK)
+
+
 class KotakTestRequest(BaseModel):
     consumer_key: SecretStr = Field(min_length=1, max_length=4096)
 
@@ -64,9 +108,18 @@ class KotakSyncRequest(BaseModel):
     consumer_key: SecretStr | None = None
 
 
+@app.delete("/api/kotak/key")
+def disconnect_kotak_key():
+    if not hasattr(BOOK, "delete_secret"):
+        raise HTTPException(503, "Supabase paper database is unavailable")
+    BOOK.delete_secret("kotak_consumer_key")
+    return {"saved_key_removed": True, "environment_key_configured": bool(os.getenv("KOTAK_CONSUMER_KEY")),
+            "paper_only": True}
+
+
 @app.post("/api/kotak/test")
 def test_kotak(request: KotakTestRequest):
-    """One-shot, read-only probe. The key is never saved or returned."""
+    """Probe and, on success, encrypt the read-only key in private Supabase."""
     try:
         connected = KotakMarketData(request.consumer_key.get_secret_value()).probe_consumer_key()
     except Exception:
@@ -76,9 +129,18 @@ def test_kotak(request: KotakTestRequest):
                "Kotak market-data check failed. Verify the consumer key and network access.")
     from fastapi.responses import JSONResponse
     storage_available = hasattr(BOOK, "save_market_candles")
+    key_saved = False
+    if connected and storage_available and hasattr(BOOK, "save_secret"):
+        try:
+            ciphertext = encrypt_key(request.consumer_key.get_secret_value(), os.getenv("SWING_PUBLIC_PASSWORD", ""))
+            BOOK.save_secret("kotak_consumer_key", ciphertext)
+            key_saved = True
+            message += " Key saved encrypted in the private paper database for later read-only updates."
+        except Exception:
+            message += " Key could not be saved; use a portal password of at least 12 characters and check Supabase storage."
     if connected and not storage_available:
         message += " History cannot load until Supabase paper storage is connected."
-    return JSONResponse({"connected": connected, "message": message, "paper_only": True,
+    return JSONResponse({"connected": connected, "key_saved": key_saved, "message": message, "paper_only": True,
                          "storage_available": storage_available,
                          "storage_reason": BOOK.reason if isinstance(BOOK, UnavailablePaperBook) else None,
                          "historical_symbol_count": len(remote_symbols()) if storage_available else 0,
@@ -93,7 +155,7 @@ def sync_kotak_history(request: KotakSyncRequest):
         raise HTTPException(400, "invalid NSE equity symbol")
     if not hasattr(BOOK, "save_market_candles"):
         raise HTTPException(503, "Supabase paper database must be connected before market data can be saved")
-    key = request.consumer_key.get_secret_value() if request.consumer_key else os.getenv("KOTAK_CONSUMER_KEY")
+    key = request.consumer_key.get_secret_value() if request.consumer_key else configured_kotak_key()
     if not key:
         raise HTTPException(400, "Paste the consumer key or configure KOTAK_CONSUMER_KEY securely")
     try:
@@ -125,7 +187,7 @@ def compare_kotak_quotes(request: KotakQuoteRequest):
     """Compare read-only Kotak snapshots to completed-bar research scores."""
     if not hasattr(BOOK, "list_market_symbols"):
         raise HTTPException(503, "Supabase paper database must be connected before quote comparison")
-    key = request.consumer_key.get_secret_value() if request.consumer_key else os.getenv("KOTAK_CONSUMER_KEY")
+    key = request.consumer_key.get_secret_value() if request.consumer_key else configured_kotak_key()
     if not key:
         raise HTTPException(400, "Paste the consumer key or configure KOTAK_CONSUMER_KEY securely")
     instruments = [row for row in BOOK.list_market_symbols() if row["candle_count"] >= 220][:50]
@@ -136,6 +198,8 @@ def compare_kotak_quotes(request: KotakQuoteRequest):
         snapshots = KotakMarketData(key).quote_snapshot(token_to_symbol)
     except Exception:
         raise HTTPException(502, "Kotak quote snapshot failed; check key and provider availability") from None
+    if hasattr(BOOK, "save_quote_snapshots"):
+        BOOK.save_quote_snapshots(snapshots, datetime.now(IST))
     by_symbol = {row["symbol"]: row for row in snapshots}
     rows = []
     for item in instruments:
@@ -158,6 +222,35 @@ def compare_kotak_quotes(request: KotakQuoteRequest):
                      "price_vs_close_pct": round((quote["price"] / bars[-1].close - 1) * 100, 2) if quote else None})
     return {"rows": rows, "queried_at": datetime.now(IST).isoformat(), "quote_stream_connected": False,
             "warning": "Quote snapshots are read on demand. Historical scores use completed candles; intraday prices do not recompute or validate them. Stale quotes are labeled. No order or holdings API is called."}
+
+
+@app.get("/api/quote-comparison")
+def saved_quote_comparison():
+    if not hasattr(BOOK, "latest_quote_snapshots"):
+        return {"rows": [], "warning": "Supabase quote storage is unavailable."}
+    snapshots = BOOK.latest_quote_snapshots()
+    rows = []
+    now = datetime.now(IST)
+    for item in BOOK.list_market_symbols()[:100]:
+        if item["candle_count"] < 220:
+            continue
+        bars = BOOK.load_market_candles(item["symbol"])
+        if not bars:
+            continue
+        quote = snapshots.get(item["symbol"])
+        stamp = quote["quote_time"].astimezone(IST) if quote else None
+        age = (now - stamp).total_seconds() if stamp else None
+        latest_signal = signals(bars)[-1]
+        rows.append({"symbol": item["symbol"], "historical_score": latest_signal["score"],
+                     "historical_signals": latest_signal["strategies"],
+                     "historical_close": bars[-1].close, "historical_bar_time": bars[-1].ts.isoformat(),
+                     "quote_price": quote["price"] if quote else None,
+                     "quote_time": stamp.isoformat() if stamp else None,
+                     "quote_fresh": age is not None and 0 <= age <= 120,
+                     "quote_age_seconds": round(age) if age is not None else None,
+                     "price_vs_close_pct": round((quote["price"] / bars[-1].close - 1) * 100, 2) if quote else None})
+    return {"rows": rows, "quote_stream_connected": False,
+            "warning": "Saved Kotak snapshots may be stale after market hours or host sleep. Historical scores use completed daily candles."}
 
 
 def remote_symbols() -> list[str]:
@@ -208,17 +301,24 @@ def universe_rows() -> list[dict]:
 def health():
     quotes = QuoteStore(os.getenv("SWING_DB", str(DATA / "swing.sqlite3"))).snapshot()
     fresh = sum(q["fresh"] for q in quotes)
+    quote_count = len(quotes)
+    if hasattr(BOOK, "latest_quote_snapshots"):
+        stored = BOOK.latest_quote_snapshots()
+        quote_count = len(stored)
+        now = datetime.now(IST)
+        fresh = sum(0 <= (now - row["quote_time"].astimezone(IST)).total_seconds() <= 120
+                    for row in stored.values())
     mode = market_mode()
     warning = ("Demo symbols use fictional candles; no live feed is connected." if mode == "demo" else
                "Historical research data is loaded. No live WebSocket feed or validated paper-entry strategy is connected.")
     return {"mode": mode, "paper_only": True, "broker_connected": None,
-            "live_feed_connected": None, "fresh_quotes": fresh, "quote_count": len(quotes), "live_trading_enabled": False,
+            "live_feed_connected": False, "fresh_quotes": fresh, "quote_count": quote_count, "live_trading_enabled": False,
             "strategy_activation": "research_only", "storage_mode": storage_mode(),
             "storage_available": not isinstance(BOOK, UnavailablePaperBook),
             "storage_reason": BOOK.reason if isinstance(BOOK, UnavailablePaperBook) else None,
             "storage_tls_mode": ("verify-full" if os.getenv("SUPABASE_DB_SSLROOTCERT") else "require")
             if storage_mode() == "supabase_postgres" else None,
-            "kotak_key_configured": bool(os.getenv("KOTAK_CONSUMER_KEY")),
+            "kotak_key_configured": bool(configured_kotak_key()),
             "monitored_symbol_count": len(data_symbols()) if mode != "demo" else 0,
             "data_warning": warning}
 
@@ -295,6 +395,11 @@ def heatmap(limit: int = 1000):
 
 @app.get("/api/leaderboard")
 def leaderboard():
+    if hasattr(BOOK, "db"):
+        cached = automation_status(BOOK).get("report")
+        if cached:
+            return {"source": "SCHEDULED HISTORICAL RESEARCH", "rows": cached["strategies"],
+                    "warning": cached["warning"] + " Computed at " + cached["computed_at"] + "."}
     symbols = data_symbols()
     costs = CONFIG["costs"]
     rows = []

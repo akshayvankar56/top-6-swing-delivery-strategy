@@ -10,6 +10,7 @@ from swing.research import chronological_validation, confirmed_swings
 from swing.settings import load_config
 from swing.paper import PaperEngine
 from swing.market import KotakMarketData, save_candles
+from swing.credentials import encrypt_key, decrypt_key
 from swing.storage import storage_mode, open_book, UnavailablePaperBook
 import importlib
 
@@ -228,6 +229,41 @@ def test_kotak_token_resolver_accepts_only_exact_cash_equity():
     assert provider.resolve_equity_token("RELIANCE") == "2885"
 
 
+def test_saved_kotak_key_is_encrypted_and_can_be_removed(monkeypatch):
+    module = importlib.import_module("swing.app")
+    saved = {}
+    class FakeBook:
+        def save_secret(self, name, ciphertext):
+            saved[name] = ciphertext
+        def load_secret(self, name):
+            return saved.get(name)
+        def delete_secret(self, name):
+            saved.pop(name, None)
+        def save_market_candles(self, *args):
+            pass
+        def list_market_symbols(self):
+            return []
+    class FakeProvider:
+        def __init__(self, key):
+            assert key == "sample-private-key"
+        def probe_consumer_key(self):
+            return True
+    monkeypatch.setenv("SWING_PUBLIC_PASSWORD", "strong-test-portal-password")
+    monkeypatch.delenv("KOTAK_CONSUMER_KEY", raising=False)
+    monkeypatch.setattr(module, "BOOK", FakeBook())
+    monkeypatch.setattr(module, "KotakMarketData", FakeProvider)
+    client = TestClient(app)
+    response = client.post("/api/kotak/test", json={"consumer_key": "sample-private-key"})
+    assert response.json()["key_saved"] is True
+    assert "sample-private-key" not in saved["kotak_consumer_key"]
+    assert module.configured_kotak_key() == "sample-private-key"
+    assert client.delete("/api/kotak/key").json()["saved_key_removed"] is True
+    assert module.configured_kotak_key() is None
+    assert decrypt_key(encrypt_key("abc", "strong-test-portal-password"), "strong-test-portal-password") == "abc"
+    with pytest.raises(Exception):
+        decrypt_key(encrypt_key("abc", "strong-test-portal-password"), "wrong-test-password")
+
+
 def test_kotak_snapshot_comparison_keeps_historical_score_separate(monkeypatch):
     module = importlib.import_module("swing.app")
     bars = candles("DEMO-ALPHA")
@@ -253,6 +289,44 @@ def test_kotak_snapshot_comparison_keeps_historical_score_separate(monkeypatch):
     assert row["price_vs_close_pct"] == 2.0 and row["quote_fresh"] is False
     assert response.json()["quote_stream_connected"] is False
     assert "sample-private-key" not in response.text
+
+
+def test_scheduled_report_ranks_evidence_without_activating_paper_entries():
+    from swing.automation import build_report
+    bars = candles("DEMO-ALPHA")
+    class FakeBook:
+        def list_market_symbols(self):
+            return [{"symbol": "RELIANCE", "candle_count": len(bars)}]
+        def load_market_candles(self, symbol):
+            return bars
+    report = build_report(FakeBook(), datetime.now(IST))
+    assert report["symbol_count"] == 1 and len(report["strategies"]) == 6
+    assert all(row["automatic_paper_enabled"] is False for row in report["strategies"])
+    assert report["top_1000_verified"] is False
+
+
+def test_nifty500_universe_requires_validated_cash_equity_match(monkeypatch):
+    import swing.automation as automation
+    symbols = [f"STOCK{i:03d}" for i in range(500)]
+    content = "Company Name,Industry,Symbol,Series,ISIN Code\n" + "".join(
+        f"Company {i},Sector,{symbol},EQ,TEST{i}\n" for i, symbol in enumerate(symbols))
+    class FakeResponse:
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def read(self, size): return content.encode()
+    class FakeProvider:
+        def instrument_master(self):
+            return [{"pSymbolName": symbol, "pGroup": "EQ", "pExchSeg": "nse_cm",
+                     "pSegment": "CASH", "pTrdSymbol": f"{symbol}-EQ", "pSymbol": str(i + 1000)}
+                    for i, symbol in enumerate(symbols)]
+    monkeypatch.setattr(automation.urllib.request, "urlopen", lambda request, timeout: FakeResponse())
+    result = automation.fetch_nifty500(FakeProvider(), datetime.now(IST))
+    assert len(result) == 500 and result[0][0] == "STOCK000"
+    with pytest.raises(ValueError, match="enough"):
+        class SparseProvider(FakeProvider):
+            def instrument_master(self):
+                return super().instrument_master()[:10]
+        automation.fetch_nifty500(SparseProvider(), datetime.now(IST))
 
 
 def test_supabase_binding_never_silently_claims_remote_storage(tmp_path, monkeypatch):

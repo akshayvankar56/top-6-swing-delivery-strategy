@@ -16,7 +16,7 @@ STRATEGIES = ("momentum_burst", "vcp", "price_action", "sector_momentum", "qulla
 
 
 def valid_symbol(symbol: str) -> bool:
-    return bool(re.fullmatch(r"[A-Za-z0-9_-]{1,32}", symbol))
+    return bool(re.fullmatch(r"[A-Za-z0-9_&-]{1,32}", symbol))
 
 
 @dataclass(frozen=True)
@@ -145,10 +145,12 @@ def backtest(bars: list[Candle], strategy: str, buy_rate: float = .0015, sell_ra
              fixed_sell: float = 15, slippage: float = .001, max_hold: int = 15,
              initial_cash: float = 100000, max_allocation: float = 25000,
              risk_fraction: float = .005, trade_from: datetime | None = None,
-             trade_until: datetime | None = None) -> dict:
+             trade_until: datetime | None = None, signal_rows: list[dict] | None = None) -> dict:
     if strategy not in STRATEGIES:
         raise ValueError("unknown strategy")
-    all_signals = signals(bars)
+    all_signals = signal_rows if signal_rows is not None else signals(bars)
+    if len(all_signals) != len(bars):
+        raise ValueError("signal rows must align with candles")
     trades = []
     cash = initial_cash
     peak = initial_cash
