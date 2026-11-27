@@ -323,8 +323,30 @@ def test_scheduled_report_ranks_evidence_without_activating_paper_entries():
             return bars
     report = build_report(FakeBook(), datetime.now(IST))
     assert report["symbol_count"] == 1 and len(report["strategies"]) == 6
+    assert set(report["stock_results"]["RELIANCE"]) == set(row["strategy"] for row in report["strategies"])
+    assert all(row["trade_count"] >= row["wins"] for row in report["stock_results"]["RELIANCE"].values())
     assert all(row["automatic_paper_enabled"] is False for row in report["strategies"])
     assert report["top_1000_verified"] is False
+
+
+def test_saved_stock_strategy_results_and_csv(monkeypatch):
+    module = importlib.import_module("swing.app")
+    rows = {"RELIANCE": {"price_action": {"trade_count": 10, "wins": 6, "win_rate": .6,
+                "held_out_trade_count": 2, "held_out_wins": 1, "held_out_win_rate": .5}}}
+    class FakeBook:
+        def stock_strategy_results(self, symbol):
+            return {"results": rows.get(symbol, {}), "computed_at": "2026-11-27T12:00:00+05:30"}
+        def all_stock_strategy_results(self):
+            return rows
+    monkeypatch.setattr(module, "PostgresPaperBook", FakeBook)
+    monkeypatch.setattr(module, "BOOK", FakeBook())
+    client = TestClient(app)
+    response = client.get("/api/stock-strategies/reliance")
+    assert response.status_code == 200
+    assert response.json()["rows"][0]["win_rate"] == .6
+    csv_response = client.get("/api/stock-strategies.csv")
+    assert csv_response.status_code == 200
+    assert "RELIANCE,price_action,10,6,60.0,2,1,50.0" in csv_response.text
 
 
 def test_nifty500_universe_requires_validated_cash_equity_match(monkeypatch):

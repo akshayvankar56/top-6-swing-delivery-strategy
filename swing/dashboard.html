@@ -74,15 +74,18 @@
   <section class="layout">
     <div class="panel">
       <h2>Which pattern looks strongest?</h2>
-      <p class="muted">The app checks every saved stock automatically. “Newer trades” are from the later part of the price history.</p>
-      <div class="table-scroll"><table><thead><tr><th>Pattern</th><th>Trades</th><th>Recent</th><th>Result</th></tr></thead><tbody id="leaderboard"><tr><td colspan="4" class="empty">Loading results…</td></tr></tbody></table></div>
-      <p id="leadernote" class="muted tiny">A pattern needs enough newer trades before we can judge it.</p>
+      <p class="muted">The app checks every saved stock automatically. “Newer” means trades from the later part of the price history.</p>
+      <div class="table-scroll"><table><thead><tr><th>Pattern</th><th>Past trades</th><th>Past wins</th><th>Newer trades</th><th>Newer wins</th></tr></thead><tbody id="leaderboard"><tr><td colspan="5" class="empty">Loading results…</td></tr></tbody></table></div>
+      <p id="leadernote" class="muted tiny">The percentages are past winning trades after estimated costs. They do not predict future success.</p>
     </div>
     <div class="panel">
       <h2>See a stock's price history</h2>
       <select id="symbol" aria-label="Choose a stock"></select>
       <div class="small-gap"><svg id="chart" viewBox="0 0 600 200" preserveAspectRatio="none" role="img" aria-label="Historical price chart"></svg></div>
       <p id="research" class="muted">Choose a stock to see its past prices.</p>
+      <h3 class="small-gap">How each pattern did for this stock</h3>
+      <div class="table-scroll"><table><thead><tr><th>Pattern</th><th>Past wins</th><th>Newer wins</th></tr></thead><tbody id="stock-strategies"><tr><td colspan="3" class="empty">Choose a stock to see results.</td></tr></tbody></table></div>
+      <p class="muted tiny">A percentage with only a few trades is weak evidence. “—” means no trades to measure.</p>
     </div>
   </section>
   <section class="panel">
@@ -103,7 +106,7 @@
       <div class="advanced-grid">
         <div><h3>Add a stock yourself</h3><form id="sync-form" autocomplete="off"><input id="sync-symbol" placeholder="Stock symbol, such as RELIANCE" value="RELIANCE" maxlength="32" required aria-label="Stock symbol"><button class="secondary" id="sync-button" type="submit">Add stock</button></form><p id="sync-result" class="muted tiny">Usually you can let the portal add stocks automatically.</p>
         <h3 class="small-gap">Account connection</h3><div class="row"><button class="secondary" type="button" onclick="showKeyForm()">Change Kotak key</button><button class="secondary" type="button" onclick="disconnectKotak()">Remove saved Kotak key</button></div></div>
-        <div><h3>System details</h3><p id="health" class="muted tiny">Loading…</p><p id="automation-details" class="muted tiny"></p><a href="/api/report.csv" download="swing-research-report.csv">Download research report (CSV)</a></div>
+        <div><h3>System details</h3><p id="health" class="muted tiny">Loading…</p><p id="automation-details" class="muted tiny"></p><a href="/api/report.csv" download="swing-research-report.csv">Download stock list (CSV)</a><br><a href="/api/stock-strategies.csv" download="swing-stock-strategy-results.csv">Download strategy results (CSV)</a></div>
       </div>
       <p class="footer-note">The free host can sleep, so updates are best effort. Prices and backtests are research only. No real orders exist, and practice entries stay off until evidence is reviewed.</p>
     </details>
@@ -114,6 +117,7 @@ const money = n => new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR
 const esc = s => String(s == null ? '' : s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;");
 const when = s => {if(!s)return 'Not yet';const d=new Date(s);return isNaN(d)?'Not yet':new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}).format(d)+' IST'};
 const names={momentum_burst:'Fast rise',vcp:'Quiet buildup',price_action:'Price bounce',sector_momentum:'Sector strength',qulla_breakout:'Tight breakout',liquidity_sweep:'Dip and recovery'};
+const wins = (rate,count,won) => count ? (won == null ? Math.round(rate*count) : won)+' of '+count+' ('+Math.round(rate*100)+'%)' : '—';
 let sessionKey='';
 let keyReady=false;
 let editingKey=false;
@@ -169,13 +173,23 @@ async function showAutomation(){
 async function showLeaderboard(){
   try{
     const r=await get('/api/leaderboard'),body=document.getElementById('leaderboard');
-    body.innerHTML=r.rows.map(x=>'<tr><td>'+esc(names[x.strategy]||x.strategy)+'</td><td>'+x.trade_count+'</td><td>'+esc(x.held_out_trade_count==null?'—':x.held_out_trade_count)+'</td><td class="'+(x.held_out_net_inr>=0?'up':'down')+'">'+(x.held_out_net_inr==null?'Waiting':money(x.held_out_net_inr))+'</td></tr>').join('');
-    if(!r.rows.length)empty(body,4,'The automatic comparison is still running.');
-    document.getElementById('leadernote').textContent=r.source==='SCHEDULED HISTORICAL RESEARCH'?'These are saved research results. No pattern is approved for automatic practice trades yet.':'Waiting for the first saved strategy comparison.';
-  }catch(e){empty(document.getElementById('leaderboard'),4,'Results are temporarily unavailable.')}
+    body.innerHTML=r.rows.map(x=>'<tr><td>'+esc(names[x.strategy]||x.strategy)+'</td><td>'+x.trade_count+'</td><td>'+esc(wins(x.win_rate,x.trade_count,null))+'</td><td>'+esc(x.held_out_trade_count==null?'—':x.held_out_trade_count)+'</td><td>'+esc(x.held_out_trade_count==null?'—':wins(x.held_out_win_rate,x.held_out_trade_count,null))+'</td></tr>').join('');
+    if(!r.rows.length)empty(body,5,'The automatic comparison is still running.');
+    document.getElementById('leadernote').textContent=r.source==='SCHEDULED HISTORICAL RESEARCH'?'These are saved historical results, not a prediction. No pattern is approved for automatic practice trades yet.':'Waiting for the first saved strategy comparison.';
+  }catch(e){empty(document.getElementById('leaderboard'),5,'Results are temporarily unavailable.')}
+}
+async function showStockStrategies(symbol){
+  const body=document.getElementById('stock-strategies');
+  try{
+    const r=await get('/api/stock-strategies/'+encodeURIComponent(symbol));
+    if(document.getElementById('symbol').value!==symbol)return;
+    body.innerHTML=r.rows.map(x=>'<tr><td>'+esc(names[x.strategy]||x.strategy)+'</td><td>'+esc(wins(x.win_rate,x.trade_count,x.wins))+'</td><td>'+esc(wins(x.held_out_win_rate,x.held_out_trade_count,x.held_out_wins))+'</td></tr>').join('');
+    if(!r.rows.length)empty(body,3,'This stock is waiting for its first automatic comparison.');
+  }catch(e){empty(body,3,'Stock results are temporarily unavailable.')}
 }
 async function showChart(){
-  const symbol=document.getElementById('symbol').value;if(!symbol){document.getElementById('chart').innerHTML='';document.getElementById('research').textContent='A chart will appear when stock history is ready.';return}
+  const symbol=document.getElementById('symbol').value;if(!symbol){document.getElementById('chart').innerHTML='';document.getElementById('research').textContent='A chart will appear when stock history is ready.';empty(document.getElementById('stock-strategies'),3,'Choose a stock to see results.');return}
+  showStockStrategies(symbol);
   try{
     const data=await get('/api/chart/'+encodeURIComponent(symbol)),bars=data.candles.slice(-100);
     if(bars.length<2)return;
@@ -240,7 +254,7 @@ document.getElementById('limit').addEventListener('change',refreshCore);
 document.getElementById('symbol').addEventListener('change',showChart);
 refreshAll();
 setInterval(()=>{showAutomation();loadSavedQuotes();if(keyReady)checkCurrentQuotes()},60000);
-setInterval(()=>{refreshCore();showLeaderboard()},300000);
+setInterval(()=>{refreshCore();showLeaderboard();const symbol=document.getElementById('symbol').value;if(symbol)showStockStrategies(symbol)},300000);
 </script>
 </body>
 </html>

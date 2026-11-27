@@ -151,6 +151,22 @@ class PostgresPaperBook:
             cur.execute("SELECT symbol,price,quote_time,checked_at FROM swing_private.quote_snapshots")
             return {row["symbol"]: row for row in cur.fetchall()}
 
+    def stock_strategy_results(self, symbol: str) -> dict:
+        if not valid_symbol(symbol):
+            raise ValueError("invalid symbol")
+        with self.db.cursor() as cur:
+            cur.execute("""SELECT report->'stock_results'->%s AS results,
+                report->>'computed_at' AS computed_at
+                FROM swing_private.automation_state WHERE id=1""", (symbol,))
+            row = cur.fetchone()
+        return {"results": row["results"] or {}, "computed_at": row["computed_at"]} if row else {"results": {}, "computed_at": None}
+
+    def all_stock_strategy_results(self) -> dict:
+        with self.db.cursor() as cur:
+            cur.execute("SELECT report->'stock_results' AS results FROM swing_private.automation_state WHERE id=1")
+            row = cur.fetchone()
+        return (row["results"] or {}) if row else {}
+
     def save_quote_snapshots(self, quotes: list[dict], checked_at: datetime) -> None:
         with self.db.cursor() as cur:
             cur.executemany("""INSERT INTO swing_private.quote_snapshots(symbol,price,quote_time,checked_at)

@@ -86,6 +86,7 @@ def build_report(book: PostgresPaperBook, now: datetime) -> dict:
     aggregates = {name: {"trades": 0, "wins": 0, "net_inr": 0.0, "test_trades": 0,
                          "test_wins": 0, "test_net_inr": 0.0} for name in STRATEGIES}
     scan_rows = []
+    stock_results = {}
     symbols = [row["symbol"] for row in book.list_market_symbols() if row["candle_count"] >= 220]
     for symbol in symbols:
         bars = book.load_market_candles(symbol)
@@ -96,6 +97,7 @@ def build_report(book: PostgresPaperBook, now: datetime) -> dict:
         scan_rows.append({"symbol": symbol, "score": latest["score"], "signals": latest["strategies"],
                           "close": bars[-1].close, "bar_time": bars[-1].ts.isoformat()})
         held_out_start = bars[int(len(bars) * .8)].ts if len(bars) >= 260 else None
+        stock_results[symbol] = {}
         for name in STRATEGIES:
             kwargs = dict(buy_rate=costs["buy_rate"], sell_rate=costs["sell_rate"],
                           fixed_sell=costs["sell_fixed_inr"], slippage=costs["slippage_rate_each_side"],
@@ -107,11 +109,20 @@ def build_report(book: PostgresPaperBook, now: datetime) -> dict:
             row["trades"] += all_result["count"]
             row["wins"] += all_result["wins"]
             row["net_inr"] += all_result["net_inr"]
+            test_result = None
             if held_out_start:
                 test_result = backtest(bars, name, trade_from=held_out_start, signal_rows=signal_rows, **kwargs)
                 row["test_trades"] += test_result["count"]
                 row["test_wins"] += test_result["wins"]
                 row["test_net_inr"] += test_result["net_inr"]
+            stock_results[symbol][name] = {
+                "trade_count": all_result["count"], "wins": all_result["wins"],
+                "win_rate": round(all_result["wins"] / all_result["count"], 3) if all_result["count"] else None,
+                "held_out_trade_count": test_result["count"] if test_result else 0,
+                "held_out_wins": test_result["wins"] if test_result else 0,
+                "held_out_win_rate": round(test_result["wins"] / test_result["count"], 3)
+                if test_result and test_result["count"] else None,
+            }
     strategy_rows = []
     for name, item in aggregates.items():
         count, test_count = item["trades"], item["test_trades"]
@@ -127,7 +138,7 @@ def build_report(book: PostgresPaperBook, now: datetime) -> dict:
     return {"computed_at": now.isoformat(), "symbol_count": len(symbols),
             "universe_source": "NIFTY 500 constituents when verified, plus manually synced symbols",
             "top_1000_verified": False, "scan": sorted(scan_rows, key=lambda r: r["score"], reverse=True),
-            "strategies": strategy_rows,
+            "strategies": strategy_rows, "stock_results": stock_results,
             "warning": "Historical single-stock simulations with illustrative costs. Held-out results are research screens, not a portfolio backtest or authorization for automatic paper entries."}
 
 
@@ -178,7 +189,9 @@ def _run_locked(book: PostgresPaperBook) -> None:
         return
     issues = []
     with book.db.cursor() as cur:
-        cur.execute("SELECT last_universe_attempt,last_research_run FROM swing_private.automation_state WHERE id=1")
+        cur.execute("""SELECT last_universe_attempt,last_research_run,
+            COALESCE(NOT (report ? 'stock_results'), true) AS report_needs_upgrade
+            FROM swing_private.automation_state WHERE id=1""")
         state = cur.fetchone()
     if not state["last_universe_attempt"] or now - state["last_universe_attempt"].astimezone(IST) >= timedelta(hours=12):
         with book.db.cursor() as cur:
@@ -233,7 +246,8 @@ def _run_locked(book: PostgresPaperBook) -> None:
                         [(q["symbol"], q["price"], datetime.fromisoformat(q["quote_time"]), now) for q in quotes])
             except Exception:
                 issues.append("quote_snapshot_failed")
-    if refreshed or not state["last_research_run"] or now - state["last_research_run"].astimezone(IST) >= timedelta(hours=24):
+    if (refreshed or state["report_needs_upgrade"] or not state["last_research_run"]
+            or now - state["last_research_run"].astimezone(IST) >= timedelta(hours=24)):
         try:
             report = build_report(book, now)
             with book.db.cursor() as cur:
@@ -250,7 +264,8 @@ def automation_status(book) -> dict:
     if not isinstance(book, PostgresPaperBook):
         return {"available": False, "reason": "supabase_unavailable"}
     with book.db.cursor() as cur:
-        cur.execute("SELECT last_started,last_finished,last_error,last_universe_attempt,last_research_run,report FROM swing_private.automation_state WHERE id=1")
+        cur.execute("""SELECT last_started,last_finished,last_error,last_universe_attempt,last_research_run,
+            report - 'stock_results' AS report FROM swing_private.automation_state WHERE id=1""")
         row = cur.fetchone()
         cur.execute("SELECT COUNT(*) AS count FROM swing_private.research_universe")
         target_count = cur.fetchone()["count"]

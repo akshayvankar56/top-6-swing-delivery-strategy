@@ -431,6 +431,47 @@ def leaderboard():
             "warning": "Single-stock backtests are independent. Their P&L sum is not a capital-constrained portfolio result, nor out-of-sample evidence."}
 
 
+@app.get("/api/stock-strategies/{symbol}")
+def stock_strategies(symbol: str):
+    symbol = symbol.upper()
+    if not valid_symbol(symbol):
+        raise HTTPException(400, "invalid symbol")
+    if not isinstance(BOOK, PostgresPaperBook):
+        return {"symbol": symbol, "computed_at": None, "rows": []}
+    saved = BOOK.stock_strategy_results(symbol)
+    return {"symbol": symbol, "computed_at": saved["computed_at"],
+            "rows": [{"strategy": name, **saved["results"][name]}
+                     for name in STRATEGIES if name in saved["results"]]}
+
+
+@app.get("/api/stock-strategies.csv")
+def stock_strategies_csv():
+    if not isinstance(BOOK, PostgresPaperBook):
+        raise HTTPException(503, "Saved strategy results are unavailable")
+    results = BOOK.all_stock_strategy_results()
+    if not results:
+        raise HTTPException(409, "The first automatic strategy comparison has not finished")
+    output = io.StringIO()
+    fields = ["symbol", "strategy", "past_trades", "past_wins", "past_win_rate_pct",
+              "newer_trades", "newer_wins", "newer_win_rate_pct"]
+    writer = csv.DictWriter(output, fieldnames=fields)
+    writer.writeheader()
+    for symbol in sorted(results):
+        for name in STRATEGIES:
+            if name not in results[symbol]:
+                continue
+            row = results[symbol][name]
+            writer.writerow({"symbol": symbol, "strategy": name, "past_trades": row["trade_count"],
+                             "past_wins": row["wins"],
+                             "past_win_rate_pct": round(row["win_rate"] * 100, 1) if row["win_rate"] is not None else "",
+                             "newer_trades": row["held_out_trade_count"], "newer_wins": row["held_out_wins"],
+                             "newer_win_rate_pct": round(row["held_out_win_rate"] * 100, 1)
+                             if row["held_out_win_rate"] is not None else ""})
+    return Response(output.getvalue(), media_type="text/csv", headers={
+        "Content-Disposition": 'attachment; filename="swing-stock-strategy-results.csv"',
+        "X-Report-Status": "historical-research-only"})
+
+
 @app.get("/api/chart/{symbol}")
 def chart(symbol: str):
     bars, source = load(symbol)
