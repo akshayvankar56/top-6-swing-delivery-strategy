@@ -79,7 +79,8 @@ def main():
 
     def on_price(symbol: str, price: float, stamp: datetime):
         if quotes.ingest(symbol, price, stamp):
-            book.on_quote(symbol, price, stamp, config["costs"]["sell_rate"], config["costs"]["sell_fixed_inr"])
+            book.on_quote(symbol, price, stamp, config["costs"]["sell_rate"], config["costs"]["sell_fixed_inr"],
+                          config["costs"]["slippage_rate_each_side"])
 
     asyncio.run(provider.stream(mapping, on_price))
 

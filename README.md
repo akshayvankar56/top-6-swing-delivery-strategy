@@ -4,7 +4,7 @@ This repository runs an NSE equity swing **research and virtual portfolio** app 
 
 ## Current status
 
-The dashboard, six independent experimental pattern detectors, confirmed swing zones, historical CSV import, Kotak read-only data adapter, daily historical chunking, persistent virtual ledger, single-symbol backtest, chronological research split, and SFeed quote worker are implemented. The dashboard starts in **fictional demo mode** and every demo series is labeled. Automated entries are disabled because no strategy has been validated with genuine out-of-sample data. The virtual ledger and quote exit handler are testable, but the dashboard has no order-entry endpoint.
+The dashboard, six independent experimental pattern detectors, confirmed swing zones, historical CSV import, Kotak read-only data adapter, daily historical chunking, persistent virtual ledger, single-symbol backtest, chronological research split, paper entry gate, and SFeed quote worker are implemented. The dashboard starts in **fictional demo mode** and every demo series is labeled. Automated entries are disabled because no strategy has been validated with genuine out-of-sample data. The virtual ledger, guarded entry engine, and quote exit handler are testable, but the dashboard has no order-entry endpoint. The entry engine requires an explicitly approved strategy, validated signal, fresh quote, exchange-open status, and net cost-aware reward threshold; this build never supplies those approvals automatically.
 
 The following are **not yet verified or complete**: authenticated Kotak access, actual 1,000-stock coverage, market-cap ranking, corporate-action adjustment, sector/industry data, authoritative holiday schedule, exchange-timestamp fidelity, trading charge rates for your plan, walk-forward strategy validation, multi-symbol portfolio backtesting, actual live paper-entry automation, and two months of paper performance. No positive return or winning probability is claimed.
 
@@ -15,10 +15,10 @@ cd /workspace/top-6-swing-delivery-strategy
 python -m venv .venv
 .venv/bin/python -m pip install -e '.[test]'
 .venv/bin/python -m pytest -q
-.venv/bin/python -m uvicorn swing.app:app --host 0.0.0.0 --port 8000
+.venv/bin/python -m uvicorn swing.app:app --host 0.0.0.0 --port 3000
 ```
 
-Open the cloud environment's port 8000 preview if one is provided. `GET /api/health` and `/api/scan` are smoke checks. SQLite state lives at `data/swing.sqlite3`, which is ignored by Git. The server can be restarted without losing virtual ledger state. The browser is not responsible for running the market feed.
+Open the cloud environment's port 3000 HTTP preview after it is configured. `GET /api/health` and `/api/scan` are smoke checks. SQLite state lives at `data/swing.sqlite3`, which is ignored by Git. The server can be restarted without losing virtual ledger state. The browser is not responsible for running the market feed.
 
 For Windows, run `setup.bat`, then `start.bat` in a terminal. Close it with Ctrl+C. Python 3.11 or newer is required.
 

@@ -7,6 +7,7 @@ from swing.app import app
 from swing.live import QuoteStore, load_token_map
 from swing.research import chronological_validation, confirmed_swings
 from swing.settings import load_config
+from swing.paper import PaperEngine
 
 
 def test_indicators_and_history_limits():
@@ -92,3 +93,18 @@ def test_config_rejects_real_trading(tmp_path):
     config.write_text("mode: demo\npaper_only: false\nstrategy_activation: research_only\n")
     with pytest.raises(ValueError, match="paper_only"):
         load_config(config)
+
+
+def test_paper_entry_requires_market_and_explicit_validation(tmp_path):
+    book = PaperBook(tmp_path / "engine.db")
+    engine = PaperEngine(book, approved={"vcp"})
+    now = datetime(2026, 11, 27, 11, 0, tzinfo=IST)
+    signal = {"strategies": ["vcp"], "status": "research signal", "entry": 150, "stop": 145, "target": 165}
+    assert engine.consider("ABC", signal, 150, now, now)["entered"] is False
+    assert engine.consider("ABC", signal, 150, now, now, market_open=True)["reason"] == "signal not validated"
+    signal["status"] = "validated"
+    fill = engine.consider("ABC", signal, 150, now, now, market_open=True)
+    assert fill["entered"] and fill["mode"] == "VIRTUAL ONLY"
+    with pytest.raises(ValueError, match="lower"):
+        book.raise_stop("ABC", 144)
+    assert book.raise_stop("ABC", 150.15) == 150.15

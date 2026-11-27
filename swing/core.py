@@ -274,12 +274,24 @@ class PaperBook:
             self.db.execute("DELETE FROM positions WHERE symbol=?", (symbol,))
         return dict(self.db.execute("SELECT * FROM trades ORDER BY id DESC LIMIT 1").fetchone())
 
-    def on_quote(self, symbol: str, price: float, now: datetime, sell_rate: float = .0015, fixed_sell: float = 15) -> dict | None:
+    def raise_stop(self, symbol: str, proposed: float) -> float:
+        """A long position's stop may tighten, never loosen."""
+        with self.db:
+            p = self.db.execute("SELECT * FROM positions WHERE symbol=?", (symbol,)).fetchone()
+            if p is None:
+                raise ValueError("no open position")
+            if not (p["stop"] <= proposed < p["target"]):
+                raise ValueError("stop cannot move lower or beyond target")
+            self.db.execute("UPDATE positions SET stop=? WHERE symbol=?", (proposed, symbol))
+        return proposed
+
+    def on_quote(self, symbol: str, price: float, now: datetime, sell_rate: float = .0015, fixed_sell: float = 15,
+                 slippage: float = .001) -> dict | None:
         p = self.db.execute("SELECT * FROM positions WHERE symbol=?", (symbol,)).fetchone()
         if p is None:
             return None
         if price <= p["stop"]:
-            return self.exit(symbol, price, "stop or gap", now, sell_rate, fixed_sell)
+            return self.exit(symbol, price * (1 - slippage), "stop or gap", now, sell_rate, fixed_sell)
         if price >= p["target"]:
-            return self.exit(symbol, price, "target", now, sell_rate, fixed_sell)
+            return self.exit(symbol, price * (1 - slippage), "target", now, sell_rate, fixed_sell)
         return None
