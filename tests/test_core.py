@@ -8,6 +8,8 @@ from swing.live import QuoteStore, load_token_map
 from swing.research import chronological_validation, confirmed_swings
 from swing.settings import load_config
 from swing.paper import PaperEngine
+from swing.market import save_candles
+import importlib
 
 
 def test_indicators_and_history_limits():
@@ -56,6 +58,11 @@ def test_api_never_claims_live_or_actionable():
     assert scan["actionable"] == []
     assert all(row["source"] == "SYNTHETIC DEMO" for row in scan["research"])
     assert client.get("/api/strategies").json()[0]["automated_paper_enabled"] is False
+    heatmap = client.get("/api/heatmap").json()
+    assert heatmap["stocks"] and all(row["source"] == "SYNTHETIC DEMO" for row in heatmap["stocks"])
+    leaderboard = client.get("/api/leaderboard").json()
+    assert leaderboard["source"] == "SYNTHETIC DEMO"
+    assert all(row["automatic_paper_enabled"] is False for row in leaderboard["rows"])
     assert "PAPER ONLY" in client.get("/").text
 
 
@@ -108,3 +115,29 @@ def test_paper_entry_requires_market_and_explicit_validation(tmp_path):
     with pytest.raises(ValueError, match="lower"):
         book.raise_stop("ABC", 144)
     assert book.raise_stop("ABC", 150.15) == 150.15
+
+
+def test_imported_history_appears_in_research_views(tmp_path, monkeypatch):
+    module = importlib.import_module("swing.app")
+    monkeypatch.setattr(module, "DATA", tmp_path)
+    save_candles(tmp_path / "candles" / "ACME.csv", candles("DEMO-ALPHA"))
+    (tmp_path / "universe.csv").write_text("symbol,token,market_cap_inr,sector,industry,isin\nACME,123,1000000,Technology,Software,TEST\n")
+    client = TestClient(app)
+    scan = client.get("/api/scan").json()
+    assert any(row["symbol"] == "ACME" and row["source"] == "IMPORTED HISTORICAL" for row in scan["research"])
+    heatmap = client.get("/api/heatmap").json()
+    assert heatmap["sectors"][0]["sector"] == "Technology"
+    assert client.get("/api/chart/../etc/passwd").status_code != 200
+
+
+def test_entry_price_rule_uses_next_actual_open(monkeypatch):
+    module = importlib.import_module("swing.core")
+    start = datetime(2025, 1, 1, tzinfo=IST)
+    bars = [Candle(start + timedelta(days=i), 110, 112, 108, 110, 100000) for i in range(70)]
+    bars[61] = Candle(start + timedelta(days=61), 99, 110, 98, 105, 100000)
+    fake = [{"strategies": [], "stop": 90} for _ in bars]
+    fake[60]["strategies"] = ["momentum_burst"]
+    monkeypatch.setattr(module, "signals", lambda _: fake)
+    assert backtest(bars, "momentum_burst")["count"] == 0
+    bars[61] = Candle(start + timedelta(days=61), 101, 110, 99, 105, 100000)
+    assert backtest(bars, "momentum_burst")["count"] == 1

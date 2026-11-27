@@ -79,6 +79,57 @@ def scan(limit: int = 100):
             "warning": "No strategy is validated for automatic paper trading."}
 
 
+@app.get("/api/heatmap")
+def heatmap(limit: int = 1000):
+    if not 1 <= limit <= 1000:
+        raise HTTPException(400, "limit must be between 1 and 1000")
+    imported = [p.stem for p in (DATA / "candles").glob("*.csv") if valid_symbol(p.stem)] if (DATA / "candles").exists() else []
+    metadata = {r["symbol"]: r for r in universe_rows()}
+    rows = []
+    for symbol in list(SYMBOLS) + imported[:limit]:
+        bars, source = load(symbol)
+        if len(bars) < 22:
+            continue
+        closes = [b.close for b in bars]
+        rows.append({"symbol": symbol, "sector": metadata.get(symbol, {}).get("sector") or "Unclassified",
+                     "source": source, "daily_pct": round(100 * (closes[-1] / closes[-2] - 1), 2),
+                     "weekly_pct": round(100 * (closes[-1] / closes[-6] - 1), 2),
+                     "monthly_pct": round(100 * (closes[-1] / closes[-22] - 1), 2)})
+    sectors = {}
+    for row in rows:
+        if row["source"] == "SYNTHETIC DEMO":
+            continue
+        sectors.setdefault(row["sector"], []).append(row["daily_pct"])
+    sector_rows = [{"sector": name, "stock_count": len(values), "equal_weight_daily_pct": round(sum(values) / len(values), 2)}
+                   for name, values in sectors.items()]
+    return {"stocks": rows, "sectors": sorted(sector_rows, key=lambda r: r["equal_weight_daily_pct"], reverse=True),
+            "warning": "Returns use imported closes without corporate-action adjustment; demo returns are fictional. Sector values are equal weighted estimates."}
+
+
+@app.get("/api/leaderboard")
+def leaderboard():
+    imported = [p.stem for p in (DATA / "candles").glob("*.csv") if valid_symbol(p.stem)] if (DATA / "candles").exists() else []
+    symbols = imported if imported else list(SYMBOLS)
+    costs = CONFIG["costs"]
+    rows = []
+    for strategy in STRATEGIES:
+        reports = []
+        for symbol in symbols:
+            bars, _ = load(symbol)
+            reports.append(backtest(bars, strategy, buy_rate=costs["buy_rate"], sell_rate=costs["sell_rate"],
+                                    fixed_sell=costs["sell_fixed_inr"], slippage=costs["slippage_rate_each_side"],
+                                    initial_cash=CONFIG["virtual_capital_inr"], max_allocation=CONFIG["maximum_allocation_per_stock_inr"],
+                                    risk_fraction=CONFIG["risk_per_trade_fraction"]))
+        count = sum(r["count"] for r in reports)
+        wins = sum(r["wins"] for r in reports)
+        rows.append({"strategy": strategy, "status": "research", "stock_count": len(symbols), "trade_count": count,
+                     "win_rate": round(wins / count, 3) if count else None,
+                     "sum_single_stock_net_inr": round(sum(r["net_inr"] for r in reports), 2),
+                     "automatic_paper_enabled": False})
+    return {"source": "IMPORTED HISTORICAL" if imported else "SYNTHETIC DEMO", "rows": rows,
+            "warning": "Single-stock backtests are independent. Their P&L sum is not a capital-constrained portfolio result, nor out-of-sample evidence."}
+
+
 @app.get("/api/chart/{symbol}")
 def chart(symbol: str):
     bars, source = load(symbol)
