@@ -9,7 +9,7 @@ from swing.live import QuoteStore, load_token_map
 from swing.research import chronological_validation, confirmed_swings
 from swing.settings import load_config
 from swing.paper import PaperEngine
-from swing.market import save_candles
+from swing.market import KotakMarketData, save_candles
 from swing.storage import storage_mode, open_book, UnavailablePaperBook
 import importlib
 
@@ -213,6 +213,19 @@ def test_kotak_history_replaces_demo_only_after_durable_save(monkeypatch):
     assert len(scan) == 1 and scan[0]["symbol"] == "RELIANCE"
     assert scan[0]["source"].startswith("KOTAK HISTORICAL")
     assert client.get("/api/scan").json()["actionable"] == []
+
+
+def test_kotak_token_resolver_accepts_only_exact_cash_equity():
+    provider = object.__new__(KotakMarketData)
+    class FakeClient:
+        def search_scrip(self, exchange_segment, symbol):
+            assert exchange_segment == "nse_cm" and symbol == "RELIANCE"
+            return [
+                {"pSymbolName": "RELIANCE", "pGroup": "EQ", "pExchSeg": "nse_cm", "pSegment": "CASH", "pTrdSymbol": "RELIANCE-EQ", "pSymbol": "2885"},
+                {"pSymbolName": "RELIANCE", "pGroup": "BE", "pExchSeg": "nse_cm", "pSegment": "CASH", "pTrdSymbol": "RELIANCE-BE", "pSymbol": "9999"},
+            ]
+    provider.client = FakeClient()
+    assert provider.resolve_equity_token("RELIANCE") == "2885"
 
 
 def test_supabase_binding_never_silently_claims_remote_storage(tmp_path, monkeypatch):
