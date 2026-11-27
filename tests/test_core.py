@@ -10,7 +10,7 @@ from swing.research import chronological_validation, confirmed_swings
 from swing.settings import load_config
 from swing.paper import PaperEngine
 from swing.market import KotakMarketData, save_candles
-from swing.credentials import encrypt_key, decrypt_key
+from swing.credentials import encrypt_key, decrypt_key, storage_passphrase, decrypt_saved_key
 from swing.storage import storage_mode, open_book, UnavailablePaperBook
 import importlib
 
@@ -75,6 +75,14 @@ def test_api_never_claims_live_or_actionable():
     assert "SYNTHETIC DEMO" in report.text
     assert report.headers["X-Report-Status"] == "research-only-not-live-verified"
     assert "PAPER ONLY" in client.get("/").text
+
+
+def test_local_demo_does_not_use_supabase_automation_queries(tmp_path, monkeypatch):
+    module = importlib.import_module("swing.app")
+    monkeypatch.setattr(module, "BOOK", PaperBook(tmp_path / "local.db"))
+    client = TestClient(app)
+    assert client.get("/api/automation").json()["available"] is False
+    assert client.get("/api/leaderboard").json()["source"] == "SYNTHETIC DEMO"
 
 
 def test_live_store_rejects_out_of_order_and_marks_fresh(tmp_path):
@@ -248,7 +256,8 @@ def test_saved_kotak_key_is_encrypted_and_can_be_removed(monkeypatch):
             assert key == "sample-private-key"
         def probe_consumer_key(self):
             return True
-    monkeypatch.setenv("SWING_PUBLIC_PASSWORD", "strong-test-portal-password")
+    monkeypatch.setenv("SWING_PUBLIC_PASSWORD", "short")
+    monkeypatch.setenv("SUPABASE_DB_PASSWORD", "long-random-database-secret")
     monkeypatch.delenv("KOTAK_CONSUMER_KEY", raising=False)
     monkeypatch.setattr(module, "BOOK", FakeBook())
     monkeypatch.setattr(module, "KotakMarketData", FakeProvider)
@@ -262,6 +271,19 @@ def test_saved_kotak_key_is_encrypted_and_can_be_removed(monkeypatch):
     assert decrypt_key(encrypt_key("abc", "strong-test-portal-password"), "strong-test-portal-password") == "abc"
     with pytest.raises(Exception):
         decrypt_key(encrypt_key("abc", "strong-test-portal-password"), "wrong-test-password")
+
+
+def test_existing_short_portal_password_can_encrypt_with_database_secret(monkeypatch):
+    monkeypatch.setenv("SWING_PUBLIC_PASSWORD", "short")
+    monkeypatch.setenv("SUPABASE_DB_PASSWORD", "long-random-database-secret")
+    encoded = encrypt_key("read-only-key", storage_passphrase())
+    assert decrypt_saved_key(encoded) == "read-only-key"
+    monkeypatch.setenv("SWING_PUBLIC_PASSWORD", "another")
+    with pytest.raises(Exception):
+        decrypt_saved_key(encoded)
+    monkeypatch.setenv("SWING_PUBLIC_PASSWORD", "strong-legacy-password")
+    legacy = encrypt_key("old-read-only-key", "strong-legacy-password")
+    assert decrypt_saved_key(legacy) == "old-read-only-key"
 
 
 def test_kotak_snapshot_comparison_keeps_historical_score_separate(monkeypatch):

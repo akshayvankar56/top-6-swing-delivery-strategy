@@ -1,46 +1,245 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">
-<title>Swing Intelligence · Paper Only</title>
-<style>
-:root{color-scheme:dark;font-family:Inter,system-ui,Arial,sans-serif;background:#0c1420;color:#e8eef6}*{box-sizing:border-box}body{margin:0}header{padding:22px 4vw;border-bottom:1px solid #25374b;display:flex;justify-content:space-between;align-items:center;gap:16px}h1{font-size:22px;margin:0}small{color:#9fb0c3}.badge{background:#463212;color:#ffd281;border:1px solid #8b6125;border-radius:18px;padding:7px 12px;font-size:12px;font-weight:700}main{max-width:1440px;margin:auto;padding:26px 4vw}.banner{background:#432b16;border:1px solid #8c592e;padding:12px 16px;border-radius:9px;color:#ffe0b1;margin-bottom:22px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:13px}.card,.panel{background:#142234;border:1px solid #263a50;border-radius:11px;padding:18px}.card b{display:block;font-size:24px;margin-top:8px}.card span,.muted{color:#9fb0c3}section{margin-top:24px}h2{font-size:18px;margin:0 0 13px}.grid{display:grid;grid-template-columns:2fr 1fr;gap:18px}table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:11px 8px;text-align:left;border-bottom:1px solid #263a50}th{color:#a8bacb;font-weight:600}tr:hover{background:#1a3048;cursor:pointer}.score{color:#74ddb1;font-weight:700}select,button{background:#192b40;border:1px solid #39516b;border-radius:7px;color:#edf4fc;padding:9px}button{cursor:pointer}button:hover{background:#254263}.toolbar{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}svg{width:100%;height:230px;background:#0f1c2c;border-radius:7px}.foot{color:#9fb0c3;font-size:12px;line-height:1.6}a{color:#8ac9ff}@media(max-width:900px){.grid{grid-template-columns:1fr}.panel{overflow:auto}}
-input{background:#192b40;border:1px solid #39516b;border-radius:7px;color:#edf4fc;padding:9px;min-width:260px;max-width:100%}button:disabled{opacity:.6;cursor:wait}
-</style></head><body>
-<header><div><h1>Swing Intelligence</h1><small>NSE equity swing research · India time</small></div><span class="badge" id="mode-badge">PAPER ONLY · DEMO DATA</span></header>
-<main><div class="banner" id="warning">Loading system status…</div>
-<div class="cards"><div class="card"><span>Virtual cash</span><b id="cash">—</b></div><div class="card"><span>Open paper positions</span><b id="positions">—</b></div><div class="card"><span>Research signals</span><b id="signals">—</b></div><div class="card"><span>Validated strategies</span><b>0 / 6</b></div><div class="card"><span>Recent market quotes</span><b id="feed">—</b></div></div>
-<section class="panel"><h2>Unattended research status</h2><p id="automation" class="foot">Checking the latest scheduled run…</p></section>
-<section class="grid"><div class="panel"><h2>Research scanner</h2><div class="toolbar"><select id="limit" onchange="refresh()"><option value="10">Top 10</option><option value="20">Top 20</option><option value="50">Top 50</option><option value="100">Top 100</option></select><button onclick="refresh()">Refresh</button><a href="/api/report.csv" download="swing-research-report.csv">Download CSV report</a></div><table><thead><tr><th>Symbol</th><th>Source</th><th>Price ₹</th><th>Score</th><th>Signals</th><th>Status</th></tr></thead><tbody id="scanner"></tbody></table><p class="foot">Scores rank experimental patterns, not profit probabilities or trade recommendations. Reports use completed historical candles. NIFTY 500 expansion depends on validating the official constituent file against Kotak's NSE cash master.</p></div>
-<div class="panel"><h2>Stock history</h2><div class="toolbar"><select id="symbol" onchange="showChart()"></select></div><svg id="chart" viewBox="0 0 600 230" preserveAspectRatio="none"></svg><div id="research" class="foot">Select a symbol to inspect its historical series.</div></div></section>
-<section class="grid"><div class="panel"><h2>Market heatmap</h2><table><thead><tr><th>Stock</th><th>Sector</th><th>1 day</th><th>5 bars</th><th>21 bars</th></tr></thead><tbody id="heatmap"></tbody></table><p id="heatnote" class="foot">Loading completed-bar returns…</p></div><div class="panel"><h2>Automatic strategy comparison</h2><table><thead><tr><th>Strategy</th><th>All trades</th><th>Held-out trades</th><th>Held-out net ₹</th><th>Status</th></tr></thead><tbody id="leaderboard"></tbody></table><p id="leadernote" class="foot">Loading research results. No strategy is approved for automated paper entry.</p></div></section>
-<section class="panel"><h2>Kotak market data</h2><form id="kotak-form" autocomplete="off" onsubmit="testKotak(event)"><div class="toolbar"><input id="kotak-key" name="consumer_key" type="password" placeholder="Paste consumer key once" autocomplete="off" required><button id="kotak-button" type="submit">Connect and save read-only key</button></div></form><p id="kotak-result" class="foot" role="status" aria-live="polite">A successful connection saves the consumer key encrypted in private Supabase for scheduled read-only research. The portal password protects that encryption; changing it requires entering the Kotak key again. The service starts with six symbols, then attempts the verified NIFTY 500 universe in bounded batches.</p><button onclick="disconnectKotak()">Remove saved key</button><h2 style="margin-top:22px">Add one NSE equity</h2><form id="sync-form" autocomplete="off" onsubmit="syncHistory(event)"><div class="toolbar"><input id="sync-symbol" name="symbol" type="text" placeholder="NSE EQ symbol, e.g. RELIANCE" value="RELIANCE" maxlength="32" required><input id="sync-key" name="consumer_key" type="password" placeholder="Key only if not saved" autocomplete="off"><button id="sync-button" type="submit">Load historical data</button></div></form><p id="sync-result" class="foot" role="status" aria-live="polite">Extra symbols are optional. The scheduled worker refreshes tracked history and quote snapshots while the free host is running.</p><h2 style="margin-top:22px">Historical signal strength versus Kotak quote</h2><button onclick="compareKotak()">Check current quotes</button><p id="quote-result" class="foot" role="status" aria-live="polite">Scheduled snapshots are stored; the button checks current quotes on demand. Timestamps and stale status are shown below.</p><table><thead><tr><th>Symbol</th><th>Historical score</th><th>Completed close</th><th>Kotak LTP</th><th>Difference</th><th>Quote time / status</th></tr></thead><tbody id="quote-comparison"></tbody></table></section>
-<section class="grid"><div class="panel"><h2>Virtual portfolio</h2><table><thead><tr><th>Symbol</th><th>Quantity</th><th>Entry</th><th>Stop</th><th>Target</th></tr></thead><tbody id="portfolio"></tbody></table><p class="foot">This is a dedicated virtual ledger. It does not read or alter Kotak holdings. Automatic entries remain disabled pending actual out of sample validation.</p></div><div class="panel"><h2>System health</h2><div id="health" class="foot"></div><h2 style="margin-top:22px">Boundaries</h2><p class="foot">No real order path exists. The read-only Kotak consumer key can be stored encrypted in private Supabase; trading login codes are never stored. Trading costs are illustrative until your exact Kotak plan is verified.</p></div></section>
-</main><script>
-const rupee=n=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(n);
-const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
-const pct=n=>`<span style="color:${n>=0?'#74ddb1':'#ff958d'}">${n>=0?'+':''}${n.toFixed(2)}%</span>`;
-async function get(url){let r=await fetch(url);if(!r.ok)throw Error(await r.text());return r.json()}
-async function refresh(){try{let [health,scan,portfolio,universe]=await Promise.all(['/api/health','/api/scan?limit='+document.getElementById('limit').value,'/api/portfolio','/api/universe'].map(get));
-document.getElementById('warning').textContent=health.data_warning+' Automatic paper entries are off until a strategy passes validation.';
-document.getElementById('mode-badge').textContent=health.mode==='demo'?'PAPER ONLY · DEMO DATA':health.mode==='kotak_historical_research'?'PAPER ONLY · KOTAK HISTORY':'PAPER ONLY · IMPORTED HISTORY';
-document.getElementById('cash').textContent=portfolio.cash==null?'Unavailable':rupee(portfolio.cash);document.getElementById('positions').textContent=portfolio.positions.length;document.getElementById('signals').textContent=scan.research.filter(x=>x.strategies.length).length;document.getElementById('feed').textContent=health.fresh_quotes+' fresh';
-document.getElementById('scanner').innerHTML=scan.research.map(x=>`<tr onclick="pick('${x.symbol}')"><td>${x.symbol}</td><td>${x.source}</td><td>${rupee(x.close)}</td><td class="score">${x.score}</td><td>${x.strategies.join(', ')||'—'}</td><td>${x.status}</td></tr>`).join('');
-document.getElementById('portfolio').innerHTML=portfolio.positions.map(x=>`<tr><td>${x.symbol}</td><td>${x.quantity}</td><td>${rupee(x.entry)}</td><td>${rupee(x.stop)}</td><td>${rupee(x.target)}</td></tr>`).join('')||'<tr><td colspan="5">No virtual positions</td></tr>';
-document.getElementById('health').innerHTML=`Mode: ${esc(health.mode)}<br>Paper storage: ${esc(health.storage_mode)} (${health.storage_available?'available':'unavailable'})${health.storage_reason?' · '+esc(health.storage_reason):''}<br>Database TLS: ${esc(health.storage_tls_mode||'not applicable')}<br>Kotak key for scheduled reads: ${health.kotak_key_configured?'configured':'missing'}<br>Recent Kotak quote updates: ${health.fresh_quotes} / ${health.quote_count}<br>Automatic strategy activation: ${esc(health.strategy_activation)}<br>Real trading: disabled`;
-let sym=document.getElementById('symbol'),names=[...universe.imported_symbols,...universe.demo_symbols],selected=sym.value;if([...sym.options].map(x=>x.value).join('|')!==names.join('|')){sym.innerHTML=names.map(x=>`<option>${esc(x)}</option>`).join('');if(names.includes(selected))sym.value=selected;showChart()}
-}catch(e){document.getElementById('warning').textContent='Application error: '+e.message}}
-function pick(name){document.getElementById('symbol').value=name;showChart()}
-async function showChart(){let name=document.getElementById('symbol').value;if(!name)return;let data=await get('/api/chart/'+name);let bars=data.candles.slice(-100),lo=Math.min(...bars.map(x=>x.low)),hi=Math.max(...bars.map(x=>x.high));let points=bars.map((b,i)=>`${i*600/(bars.length-1)},${220-(b.close-lo)/(hi-lo)*210}`).join(' ');document.getElementById('chart').innerHTML=`<polyline points="${points}" fill="none" stroke="#62d8a8" stroke-width="2"/>`;
-document.getElementById('research').textContent=`${data.source} · ${bars.length} displayed candles · Latest ${rupee(bars.at(-1).close)}. Chart shows historical observations only.`}
-async function showHeatmap(){try{let r=await get('/api/heatmap');document.getElementById('heatmap').innerHTML=r.stocks.map(x=>`<tr><td>${esc(x.symbol)} <small>${esc(x.source)}</small></td><td>${esc(x.sector)}</td><td>${pct(x.daily_pct)}</td><td>${pct(x.weekly_pct)}</td><td>${pct(x.monthly_pct)}</td></tr>`).join('');document.getElementById('heatnote').textContent=r.warning}catch(e){document.getElementById('heatnote').textContent=e.message}}
-async function showLeaderboard(){try{let r=await get('/api/leaderboard');document.getElementById('leaderboard').innerHTML=r.rows.map(x=>`<tr><td>${esc(x.strategy)}</td><td>${x.trade_count}</td><td>${x.held_out_trade_count??'—'}</td><td>${x.held_out_net_inr==null?'—':rupee(x.held_out_net_inr)}</td><td>${esc(x.status||'research')}</td></tr>`).join('');document.getElementById('leadernote').textContent=r.source+' · '+r.warning}catch(e){document.getElementById('leadernote').textContent=e.message}}
-async function showAutomation(){try{const r=await get('/api/automation');const report=r.report||{};document.getElementById('automation').innerHTML=`Last research run: ${esc(r.last_research_run||'not yet completed')}<br>Verified index targets: ${r.target_count||0} · Symbols with saved history: ${report.symbol_count||0}<br>Last worker finish: ${esc(r.last_finished||'not yet')} · Issue: ${esc(r.last_error||'none reported')}<br>Scheduler: best effort on Render Free; GitHub wakes the service periodically, but continuous 24/7 operation is not guaranteed.`}catch(e){document.getElementById('automation').textContent='Scheduled status unavailable: '+e.message}}
-const starterSymbols=['RELIANCE','HDFCBANK','ICICIBANK','INFY','TCS','ITC'];let sessionKey='';
-async function syncOne(symbol,key){const response=await fetch('/api/kotak/sync-history',{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify({symbol,...(key?{consumer_key:key}:{})})});const data=await response.json();if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'Historical-data sync failed');return data}
-async function testKotak(event){event.preventDefault();const form=document.getElementById('kotak-form'),button=document.getElementById('kotak-button'),result=document.getElementById('kotak-result'),key=document.getElementById('kotak-key').value;form.reset();button.disabled=true;result.textContent='Testing and saving the read-only Kotak key…';try{const response=await fetch('/api/kotak/test',{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify({consumer_key:key})});const data=await response.json();if(!data.connected){result.textContent=data.message||'Connection test failed.';result.style.color='#ff958d';return}sessionKey=key;if(!data.storage_available){result.textContent=`${data.message} Storage reason: ${data.storage_reason||'connection_unavailable'}.`;result.style.color='#ff958d';return}const loaded=[],failed=[];for(const symbol of starterSymbols){result.textContent=`${data.key_saved?'Key saved.':'Key not saved.'} Loading ${symbol} (${loaded.length+failed.length+1}/${starterSymbols.length})…`;try{const item=await syncOne(symbol,key);loaded.push(`${symbol} ${item.candle_count} bars`);await refresh()}catch(error){failed.push(`${symbol}: ${error.message}`)}}result.textContent=`${data.key_saved?'Read-only key saved encrypted for unattended research.':'Key NOT saved; check portal password length and storage.'} Saved ${loaded.length}/${starterSymbols.length} starter equities.${failed.length?' Failed: '+failed.join('; '):''} The scheduled worker will attempt NIFTY 500 expansion.`;result.style.color=data.key_saved&&loaded.length?'#74ddb1':'#ff958d';if(loaded.length){await compareKotak();await showLeaderboard();await showAutomation()}}catch(error){result.textContent='Kotak check or history load could not complete. Try again.';result.style.color='#ff958d'}finally{button.disabled=false}}
-async function syncHistory(event){event.preventDefault();const button=document.getElementById('sync-button'),result=document.getElementById('sync-result'),symbol=document.getElementById('sync-symbol').value.trim().toUpperCase(),keyInput=document.getElementById('sync-key'),key=keyInput.value||sessionKey;keyInput.value='';button.disabled=true;result.textContent=`Loading ${symbol} from Kotak and saving to Supabase…`;try{const data=await syncOne(symbol,key);if(key)sessionKey=key;result.textContent=`${data.symbol}: ${data.candle_count} real daily candles saved. Historical data only; paper entries remain off.`;result.style.color='#74ddb1';await refresh();await compareKotak()}catch(error){result.textContent=error.message;result.style.color='#ff958d'}finally{button.disabled=false}}
-function renderQuoteRows(data){document.getElementById('quote-comparison').innerHTML=data.rows.map(x=>`<tr><td>${esc(x.symbol)}</td><td>${x.historical_score} (${esc(x.historical_signals.join(', ')||'no pattern')})</td><td>${rupee(x.historical_close)}<br><small>${esc(x.historical_bar_time)}</small></td><td>${x.quote_price==null?'—':rupee(x.quote_price)}</td><td>${x.price_vs_close_pct==null?'—':pct(x.price_vs_close_pct)}</td><td>${x.quote_time?esc(x.quote_time):'No quote'} · ${x.quote_fresh?'fresh':'stale / missing'}</td></tr>`).join('');document.getElementById('quote-result').textContent=data.warning}
-async function loadSavedQuotes(){try{renderQuoteRows(await get('/api/quote-comparison'))}catch(error){document.getElementById('quote-result').textContent=error.message}}
-async function compareKotak(){const result=document.getElementById('quote-result');try{const response=await fetch('/api/kotak/compare-quotes',{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify(sessionKey?{consumer_key:sessionKey}:{})});const data=await response.json();if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'Quote check failed');renderQuoteRows(data);result.style.color='#9fb0c3';await refresh()}catch(error){result.textContent=error.message;result.style.color='#ff958d'}}
-setInterval(()=>{if(sessionKey)compareKotak()},60000);
-async function disconnectKotak(){const r=await fetch('/api/kotak/key',{method:'DELETE'});sessionKey='';const data=r.ok?await r.json():{};document.getElementById('kotak-result').textContent=r.ok?(data.environment_key_configured?'Saved key removed. A separate Render environment key is still configured.':'Saved key removed. Scheduled broker reads are paused.'):'Could not remove the saved key.'}
-refresh().then(()=>{showAutomation();showHeatmap();showLeaderboard();loadSavedQuotes()});</script></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Swing Paper · Stock research</title>
+  <style>
+    :root{color-scheme:dark;font-family:Inter,system-ui,Arial,sans-serif;background:#0b1220;color:#eef4fc}
+    *{box-sizing:border-box}[hidden]{display:none!important}body{margin:0}button,input,select{font:inherit}
+    header{border-bottom:1px solid #243449;background:#101b2b}
+    .wrap{max-width:1200px;margin:auto;padding:0 24px}
+    .head{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:22px 0}
+    h1{font-size:26px;margin:0;letter-spacing:-.03em}h2{font-size:21px;margin:0 0 10px;letter-spacing:-.02em}
+    h3{font-size:16px;margin:0 0 8px}p{line-height:1.55;margin:8px 0;color:#afc0d3}
+    .sub{font-size:14px;margin:4px 0 0}.badge{font-size:12px;font-weight:750;color:#b8f4d4;background:#173b31;border:1px solid #347c5a;padding:8px 12px;border-radius:100px;white-space:nowrap}
+    main{padding-top:28px!important;padding-bottom:48px!important}.hero{display:flex;justify-content:space-between;gap:20px;align-items:center;background:linear-gradient(130deg,#153248,#12263e);border:1px solid #31536b;border-radius:18px;padding:26px}
+    .hero p{max-width:670px}.eyebrow{text-transform:uppercase;letter-spacing:.11em;font-size:11px;font-weight:750;color:#87d8b7;margin:0 0 8px}
+    .button,button{background:#2fb584;color:#061b19;font-weight:700;border:0;border-radius:9px;padding:11px 15px;cursor:pointer}
+    button:hover,.button:hover{background:#5ad3a3}button:disabled{opacity:.6;cursor:wait}
+    button.secondary{background:#1a3045;color:#dceaf6;border:1px solid #3b5671}button.secondary:hover{background:#26435d}
+    input,select{background:#12243a;border:1px solid #41617e;border-radius:9px;color:#f0f6fb;padding:11px 12px;min-height:43px;max-width:100%}
+    input:focus,select:focus,button:focus-visible,summary:focus-visible{outline:2px solid #74ddba;outline-offset:2px}
+    input[type=password]{min-width:280px}section{margin-top:22px}.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+    .metric,.panel{background:#142337;border:1px solid #2a3e55;border-radius:15px;padding:20px;min-width:0}.metric span{font-size:13px;color:#a8bdd0}.metric strong{display:block;font-size:25px;margin-top:7px}.metric small{display:block;color:#9fb2c6;margin-top:3px}
+    .layout{display:grid;grid-template-columns:1.5fr 1fr;gap:18px}.layout>*{min-width:0}.setup{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}.setup input{flex:1}
+    .notice{border-radius:9px;padding:12px 14px;margin-top:14px;font-size:14px;line-height:1.45}.notice.info{color:#c8e7fc;background:#183247}.notice.good{color:#c1f7d6;background:#183c30}.notice.bad{color:#ffd1ca;background:#4a2a29}
+    .muted{color:#9bb0c5;font-size:13px}.tiny{font-size:12px}.right{margin-left:auto}.toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0}
+    .table-scroll{overflow:auto;max-width:100%}table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:12px 9px;border-bottom:1px solid #2b4057}th{color:#9eb4c9;font-weight:650;white-space:nowrap}td{vertical-align:top}tr[data-symbol]{cursor:pointer}tr[data-symbol]:hover{background:#20364a}
+    .score{color:#76e5bd;font-weight:800}.up{color:#74dfad}.down{color:#ff9995}.tag{display:inline-block;border-radius:6px;background:#25415a;padding:4px 7px;color:#cee4f5;font-size:11px}
+    svg{width:100%;height:200px;background:#0d1d2e;border-radius:10px}.empty{padding:20px;text-align:center;color:#9fb2c6}
+    .row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.spaced{justify-content:space-between}
+    details{background:#101e2f;border:1px solid #2b4057;border-radius:13px;padding:18px 20px}summary{cursor:pointer;font-weight:700}
+    .advanced-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:18px}.advanced-grid form{display:flex;gap:8px;flex-wrap:wrap}.advanced-grid input{min-width:0;flex:1}
+    .small-gap{margin-top:18px}.footer-note{margin-top:22px;font-size:12px;color:#95aabd}.mobile-hint{display:none}
+    @media(max-width:880px){.layout,.advanced-grid{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.hero{display:block}.hero button{margin-top:10px}}
+    @media(max-width:520px){.wrap{padding:0 15px}.head{align-items:flex-start}.badge{white-space:normal;text-align:center}.metrics{gap:8px}.metric{padding:14px}.metric strong{font-size:20px}.panel{padding:16px}.setup input,.setup button{width:100%}.mobile-hint{display:block}}
+  </style>
+</head>
+<body>
+<header><div class="wrap head"><div><h1>Swing Paper</h1><p class="sub">Simple stock research for your practice account</p></div><span class="badge">PAPER ONLY · NO REAL TRADES</span></div></header>
+<main class="wrap">
+  <div class="hero">
+    <div><p class="eyebrow">Your dashboard</p><h2 id="headline">Checking your stocks…</h2><p id="headline-detail">We are loading the latest saved results.</p></div>
+    <button class="secondary" type="button" onclick="refreshAll()">Refresh page data</button>
+  </div>
+  <section class="metrics" aria-label="Key numbers">
+    <div class="metric"><span>Stocks ready</span><strong id="stock-count">—</strong><small>With saved price history</small></div>
+    <div class="metric"><span>Stocks to watch</span><strong id="signal-count">—</strong><small>Patterns in the last saved day</small></div>
+    <div class="metric"><span>Practice money</span><strong id="cash">—</strong><small>Separate from your Kotak account</small></div>
+    <div class="metric"><span>Last research check</span><strong id="last-check">—</strong><small>Saved for your next visit</small></div>
+  </section>
+  <section class="layout">
+    <div class="panel">
+      <h2 id="connection-title">Connect Kotak once</h2>
+      <p id="connect-explainer">Paste your Kotak API key once. We will save it securely and use it only to read market prices. We never touch your real investments.</p>
+      <form id="kotak-form" class="setup" autocomplete="off">
+        <input id="kotak-key" type="password" placeholder="Paste Kotak API key" autocomplete="off" required aria-label="Kotak API key">
+        <button id="kotak-button" type="submit">Connect Kotak</button>
+      </form>
+      <div id="kotak-result" class="notice info" role="status" aria-live="polite">Checking whether your key is already saved…</div>
+    </div>
+    <div class="panel">
+      <h2>Automatic updates</h2>
+      <p id="progress-main">Checking the latest run…</p>
+      <p id="progress-detail" class="muted">The portal adds stocks, checks past results, and saves market prices when available.</p>
+      <div id="progress-alert" class="notice info" hidden></div>
+    </div>
+  </section>
+  <section class="panel">
+    <div class="row spaced"><div><h2>Stocks to watch</h2><p class="muted">A higher score means more of our research checks matched. It does not predict a profit.</p></div><div class="toolbar"><label for="limit" class="muted">Show</label><select id="limit"><option value="10">Top 10</option><option value="20" selected>Top 20</option><option value="50">Top 50</option><option value="100">Top 100</option></select></div></div>
+    <div class="table-scroll"><table><thead><tr><th>Stock</th><th>Last close</th><th>Score</th><th>Pattern found</th></tr></thead><tbody id="scanner"><tr><td colspan="4" class="empty">Loading stocks…</td></tr></tbody></table></div>
+  </section>
+  <section class="layout">
+    <div class="panel">
+      <h2>Which pattern looks strongest?</h2>
+      <p class="muted">The app checks every saved stock automatically. “Newer trades” are from the later part of the price history.</p>
+      <div class="table-scroll"><table><thead><tr><th>Pattern</th><th>Trades</th><th>Recent</th><th>Result</th></tr></thead><tbody id="leaderboard"><tr><td colspan="4" class="empty">Loading results…</td></tr></tbody></table></div>
+      <p id="leadernote" class="muted tiny">A pattern needs enough newer trades before we can judge it.</p>
+    </div>
+    <div class="panel">
+      <h2>See a stock's price history</h2>
+      <select id="symbol" aria-label="Choose a stock"></select>
+      <div class="small-gap"><svg id="chart" viewBox="0 0 600 200" preserveAspectRatio="none" role="img" aria-label="Historical price chart"></svg></div>
+      <p id="research" class="muted">Choose a stock to see its past prices.</p>
+    </div>
+  </section>
+  <section class="panel">
+    <h2>Latest Kotak prices</h2>
+    <p class="muted">These prices can be old when the market is closed. The time is shown so you can tell.</p>
+    <p class="muted tiny mobile-hint">Swipe the table sideways to see every price.</p>
+    <div class="table-scroll"><table><thead><tr><th>Stock</th><th>Research score</th><th>Last saved close</th><th>Kotak price</th><th>Price time</th></tr></thead><tbody id="quote-comparison"><tr><td colspan="5" class="empty">Loading saved prices…</td></tr></tbody></table></div>
+    <p id="quote-result" class="muted tiny"></p>
+  </section>
+  <section class="panel">
+    <h2>Practice account</h2>
+    <p id="portfolio-summary" class="muted">Checking practice trades…</p>
+    <div class="table-scroll"><table><thead><tr><th>Stock</th><th>Shares</th><th>Practice buy price</th><th>Stop</th><th>Target</th></tr></thead><tbody id="portfolio"></tbody></table></div>
+    <p class="muted tiny">Your real Kotak holdings and investments are never read or changed. Practice entries are off until a strategy has enough evidence.</p>
+  </section>
+  <section>
+    <details><summary>More details and controls</summary>
+      <div class="advanced-grid">
+        <div><h3>Add a stock yourself</h3><form id="sync-form" autocomplete="off"><input id="sync-symbol" placeholder="Stock symbol, such as RELIANCE" value="RELIANCE" maxlength="32" required aria-label="Stock symbol"><button class="secondary" id="sync-button" type="submit">Add stock</button></form><p id="sync-result" class="muted tiny">Usually you can let the portal add stocks automatically.</p>
+        <h3 class="small-gap">Account connection</h3><div class="row"><button class="secondary" type="button" onclick="showKeyForm()">Change Kotak key</button><button class="secondary" type="button" onclick="disconnectKotak()">Remove saved Kotak key</button></div></div>
+        <div><h3>System details</h3><p id="health" class="muted tiny">Loading…</p><p id="automation-details" class="muted tiny"></p><a href="/api/report.csv" download="swing-research-report.csv">Download research report (CSV)</a></div>
+      </div>
+      <p class="footer-note">The free host can sleep, so updates are best effort. Prices and backtests are research only. No real orders exist, and practice entries stay off until evidence is reviewed.</p>
+    </details>
+  </section>
+</main>
+<script>
+const money = n => new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(n);
+const esc = s => String(s == null ? '' : s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;");
+const when = s => {if(!s)return 'Not yet';const d=new Date(s);return isNaN(d)?'Not yet':new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}).format(d)+' IST'};
+const names={momentum_burst:'Fast rise',vcp:'Quiet buildup',price_action:'Price bounce',sector_momentum:'Sector strength',qulla_breakout:'Tight breakout',liquidity_sweep:'Dip and recovery'};
+let sessionKey='';
+let keyReady=false;
+let editingKey=false;
+const starters=['RELIANCE','HDFCBANK','ICICIBANK','INFY','TCS','ITC'];
+async function get(url){const r=await fetch(url,{cache:'no-store'});if(!r.ok)throw Error('Could not load data');return r.json()}
+async function post(url,body){const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify(body)});const data=await r.json();if(!r.ok)throw Error(typeof data.detail==='string'?data.detail:'Request failed');return data}
+function notice(id,message,kind){const el=document.getElementById(id);el.textContent=message;el.className='notice '+kind;el.hidden=false}
+function empty(tbody,columns,message){tbody.innerHTML='<tr><td colspan="'+columns+'" class="empty">'+esc(message)+'</td></tr>'}
+async function refreshCore(){
+  try{
+    const [health,scan,portfolio,universe]=await Promise.all([get('/api/health'),get('/api/scan?limit='+document.getElementById('limit').value),get('/api/portfolio'),get('/api/universe')]);
+    keyReady=!!health.kotak_key_configured;
+    document.getElementById('kotak-form').hidden=keyReady&&!editingKey;
+    document.getElementById('connection-title').textContent=keyReady?'Kotak is connected':'Connect Kotak once';
+    const real=health.mode!=='demo';
+    document.getElementById('headline').textContent=!health.storage_available?'Saving is temporarily unavailable':!real?'Getting your stocks ready':'Your stock research is ready';
+    document.getElementById('headline-detail').textContent=!health.storage_available?'Your saved data could not be reached. Please check again soon.':!keyReady?'Connect Kotak once so updates can continue while you are away.':real?'The portal saves its results for your next visit.':'Kotak is connected. We are loading real price history.';
+    document.getElementById('stock-count').textContent=real?health.monitored_symbol_count:0;
+    document.getElementById('signal-count').textContent=real?scan.research.filter(x=>x.strategies.length).length:0;
+    document.getElementById('cash').textContent=portfolio.cash==null?'Unavailable':money(portfolio.cash);
+    notice('kotak-result',health.kotak_key_saved?'Kotak is connected. Your key is saved for future price checks.':keyReady?'Kotak is connected through the server settings.':'Your key is not saved yet. Connect Kotak once to start automatic updates.',keyReady?'good':'info');
+    document.getElementById('connect-explainer').textContent=keyReady?'You do not need to paste the key again. You can change it under More details and controls.':'Paste your Kotak API key once. We save it for future price checks. Your real investments stay separate.';
+    document.getElementById('health').innerHTML='Data: '+esc(health.mode)+'<br>Saving: '+(health.storage_available?'working':'unavailable')+'<br>Database connection: '+esc(health.storage_tls_mode||'not applicable')+'<br>Saved key: '+(keyReady?'yes':'no')+'<br>Fresh prices: '+health.fresh_quotes+' of '+health.quote_count+'<br>Real trading: off'+(health.storage_reason?'<br>Issue: '+esc(health.storage_reason):'');
+    const rows=real?scan.research:[];
+    const body=document.getElementById('scanner');
+    body.innerHTML=rows.map(x=>'<tr data-symbol="'+esc(x.symbol)+'"><td><strong>'+esc(x.symbol)+'</strong></td><td>'+money(x.close)+'</td><td class="score">'+x.score+'</td><td>'+esc(x.strategies.map(y=>names[y]||y).join(', ')||'No pattern yet')+'</td></tr>').join('');
+    if(!rows.length)empty(body,4,'No stocks ready yet. The portal is working on it.');
+    body.querySelectorAll('tr[data-symbol]').forEach(row=>row.addEventListener('click',()=>{document.getElementById('symbol').value=row.dataset.symbol;showChart()}));
+    const select=document.getElementById('symbol'),list=real?universe.imported_symbols:[],prior=select.value;
+    if([...select.options].map(x=>x.value).join('|')!==list.join('|')){select.innerHTML=list.map(x=>'<option value="'+esc(x)+'">'+esc(x)+'</option>').join('');if(list.includes(prior))select.value=prior;showChart()}
+    const positions=portfolio.positions||[];
+    document.getElementById('portfolio-summary').textContent=positions.length?positions.length+' practice position'+(positions.length===1?'':'s')+' open.':'No practice trades yet. The app is still checking which pattern has enough evidence.';
+    const portfolioBody=document.getElementById('portfolio');
+    portfolioBody.innerHTML=positions.map(x=>'<tr><td>'+esc(x.symbol)+'</td><td>'+x.quantity+'</td><td>'+money(x.entry)+'</td><td>'+money(x.stop)+'</td><td>'+money(x.target)+'</td></tr>').join('');
+    if(!positions.length)empty(portfolioBody,5,'No practice positions');
+  }catch(e){document.getElementById('headline').textContent='The portal could not load everything';document.getElementById('headline-detail').textContent='Please refresh this page in a moment.'}
+}
+async function showAutomation(){
+  try{
+    const r=await get('/api/automation'),report=r.report||{},count=report.symbol_count||0,target=r.target_count||0;
+    document.getElementById('last-check').textContent=r.last_research_run?when(r.last_research_run):'Waiting';
+    document.getElementById('progress-main').textContent=target?'Learning from '+count+' of '+target+' index stocks.':count?'Learning from '+count+' saved stocks.':'Waiting for the first automatic check.';
+    document.getElementById('progress-detail').textContent=r.last_research_run?'Last completed: '+when(r.last_research_run)+'. Results are saved for your next visit.':'The first result will appear after the next scheduled run.';
+    const alert=document.getElementById('progress-alert');
+    if(r.last_error){
+      const message=r.last_error.includes('nifty500')?'The index stock list could not be loaded yet. Your saved stocks still work.':r.last_error==='kotak_key_not_saved'?'Save your Kotak key once to let updates continue.':'An automatic update had a problem. Your last saved results are still here.';
+      notice('progress-alert',message,'info');
+    }else{alert.hidden=true}
+    document.getElementById('automation-details').innerHTML='Last start: '+esc(when(r.last_started))+'<br>Last finish: '+esc(when(r.last_finished))+'<br>Index targets: '+target+'<br>Saved stock histories: '+count+'<br>Issue code: '+esc(r.last_error||'none');
+  }catch(e){document.getElementById('progress-main').textContent='Update history is unavailable right now.'}
+}
+async function showLeaderboard(){
+  try{
+    const r=await get('/api/leaderboard'),body=document.getElementById('leaderboard');
+    body.innerHTML=r.rows.map(x=>'<tr><td>'+esc(names[x.strategy]||x.strategy)+'</td><td>'+x.trade_count+'</td><td>'+esc(x.held_out_trade_count==null?'—':x.held_out_trade_count)+'</td><td class="'+(x.held_out_net_inr>=0?'up':'down')+'">'+(x.held_out_net_inr==null?'Waiting':money(x.held_out_net_inr))+'</td></tr>').join('');
+    if(!r.rows.length)empty(body,4,'The automatic comparison is still running.');
+    document.getElementById('leadernote').textContent=r.source==='SCHEDULED HISTORICAL RESEARCH'?'These are saved research results. No pattern is approved for automatic practice trades yet.':'Waiting for the first saved strategy comparison.';
+  }catch(e){empty(document.getElementById('leaderboard'),4,'Results are temporarily unavailable.')}
+}
+async function showChart(){
+  const symbol=document.getElementById('symbol').value;if(!symbol){document.getElementById('chart').innerHTML='';document.getElementById('research').textContent='A chart will appear when stock history is ready.';return}
+  try{
+    const data=await get('/api/chart/'+encodeURIComponent(symbol)),bars=data.candles.slice(-100);
+    if(bars.length<2)return;
+    const low=Math.min(...bars.map(x=>x.low)),high=Math.max(...bars.map(x=>x.high)),span=high-low||1;
+    const points=bars.map((b,i)=>(i*600/(bars.length-1))+','+(190-(b.close-low)/span*175)).join(' ');
+    document.getElementById('chart').innerHTML='<polyline points="'+points+'" fill="none" stroke="#6ce5b4" stroke-width="2.5"/>';
+    document.getElementById('research').textContent=symbol+' · '+bars.length+' past prices shown · Latest close '+money(bars.at(-1).close)+'.';
+  }catch(e){document.getElementById('research').textContent='Could not load this stock chart.'}
+}
+function drawQuotes(data){
+  const body=document.getElementById('quote-comparison');
+  body.innerHTML=data.rows.map(x=>'<tr><td>'+esc(x.symbol)+'</td><td class="score">'+x.historical_score+'</td><td>'+money(x.historical_close)+'</td><td>'+(x.quote_price==null?'—':money(x.quote_price))+'</td><td>'+esc(when(x.quote_time))+'<br><span class="muted tiny">'+(x.quote_fresh?'Recent':'Old or missing')+'</span></td></tr>').join('');
+  if(!data.rows.length)empty(body,5,'Prices will appear after stock history is saved.');
+  document.getElementById('quote-result').textContent='Prices can be old outside market hours. A research score uses past daily prices, not each new quote.';
+}
+async function loadSavedQuotes(){try{drawQuotes(await get('/api/quote-comparison'))}catch(e){document.getElementById('quote-result').textContent='Saved prices are temporarily unavailable.'}}
+async function checkCurrentQuotes(){
+  if(!keyReady&&!sessionKey)return;
+  try{const data=await post('/api/kotak/compare-quotes',sessionKey?{consumer_key:sessionKey}:{});drawQuotes(data)}catch(e){/* Keep the last saved snapshot visible. */}
+}
+async function connectKotak(event){
+  event.preventDefault();
+  const button=document.getElementById('kotak-button'),field=document.getElementById('kotak-key'),key=field.value;
+  field.value='';button.disabled=true;button.textContent='Connecting…';
+  notice('kotak-result','Checking your key…','info');
+  try{
+    const data=await post('/api/kotak/test',{consumer_key:key});
+    if(!data.connected){notice('kotak-result','This key did not connect. Check it and try again.','bad');return}
+    sessionKey=key;
+    if(!data.key_saved){const reason=data.key_save_issue==='database_write_failed'?'Supabase could not save the key.':'The portal could not protect the key with its current settings.';notice('kotak-result','Kotak connected, but '+reason+' The six saved stocks still work. Please try again after checking server settings.','bad');return}
+    keyReady=true;
+    editingKey=false;
+    document.getElementById('kotak-form').hidden=true;
+    notice('kotak-result','Connected! Your key is saved. Future price checks can run without entering it again.','good');
+    const count=data.historical_symbol_count||0;
+    if(count===0){
+      for(let i=0;i<starters.length;i++){
+        notice('kotak-result','Connected! Loading starter stock '+(i+1)+' of '+starters.length+'…','info');
+        try{await post('/api/kotak/sync-history',{symbol:starters[i]})}catch(e){}
+      }
+      notice('kotak-result','Connected! Your key is saved. Starter stocks have been checked; more will be added automatically.','good');
+    }
+    await refreshAll();
+  }catch(e){notice('kotak-result','Connection could not finish. Please try again.','bad')}
+  finally{button.disabled=false;button.textContent='Connect Kotak'}
+}
+async function addStock(event){
+  event.preventDefault();
+  const button=document.getElementById('sync-button'),symbol=document.getElementById('sync-symbol').value.trim().toUpperCase();
+  button.disabled=true;document.getElementById('sync-result').textContent='Adding '+symbol+'…';
+  try{const r=await post('/api/kotak/sync-history',{symbol});document.getElementById('sync-result').textContent=r.symbol+' is ready with '+r.candle_count+' saved days.';await refreshAll()}catch(e){document.getElementById('sync-result').textContent='Could not add '+symbol+'. '+e.message}
+  finally{button.disabled=false}
+}
+async function disconnectKotak(){
+  try{const r=await fetch('/api/kotak/key',{method:'DELETE'});if(!r.ok)throw Error();const data=await r.json();sessionKey='';keyReady=!!data.environment_key_configured;notice('kotak-result',keyReady?'Saved key removed. A key is still set in the server settings.':'Saved key removed. Automatic price checks are paused.','info');await refreshCore()}catch(e){notice('kotak-result','Could not remove the key. Please try again.','bad')}
+}
+function showKeyForm(){editingKey=true;document.getElementById('kotak-form').hidden=false;document.getElementById('kotak-key').focus();document.getElementById('kotak-form').scrollIntoView({behavior:'smooth',block:'center'})}
+async function refreshAll(){await Promise.allSettled([refreshCore(),showAutomation(),showLeaderboard(),loadSavedQuotes()]);if(keyReady)checkCurrentQuotes()}
+document.getElementById('kotak-form').addEventListener('submit',connectKotak);
+document.getElementById('sync-form').addEventListener('submit',addStock);
+document.getElementById('limit').addEventListener('change',refreshCore);
+document.getElementById('symbol').addEventListener('change',showChart);
+refreshAll();
+setInterval(()=>{showAutomation();loadSavedQuotes();if(keyReady)checkCurrentQuotes()},60000);
+setInterval(()=>{refreshCore();showLeaderboard()},300000);
+</script>
+</body>
+</html>

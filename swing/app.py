@@ -19,9 +19,10 @@ from .live import QuoteStore
 from .research import chronological_validation, confirmed_swings
 from .settings import load_config
 from .market import KotakMarketData
-from .credentials import decrypt_key, encrypt_key
+from .credentials import decrypt_saved_key, encrypt_key, storage_passphrase
 from .storage import UnavailablePaperBook, open_book, storage_mode
 from .automation import automation_status, run_cycle
+from .postgres_book import PostgresPaperBook
 
 app = FastAPI(title="Swing Intelligence — Paper Only", version="0.1.0")
 DATA = Path(os.getenv("SWING_DATA", "data"))
@@ -56,7 +57,7 @@ def saved_kotak_key(book=None) -> str | None:
         return None
     try:
         encoded = book.load_secret("kotak_consumer_key")
-        return decrypt_key(encoded, os.environ["SWING_PUBLIC_PASSWORD"]) if encoded else None
+        return decrypt_saved_key(encoded) if encoded else None
     except Exception:
         return None
 
@@ -130,17 +131,23 @@ def test_kotak(request: KotakTestRequest):
     from fastapi.responses import JSONResponse
     storage_available = hasattr(BOOK, "save_market_candles")
     key_saved = False
+    key_save_issue = None
     if connected and storage_available and hasattr(BOOK, "save_secret"):
         try:
-            ciphertext = encrypt_key(request.consumer_key.get_secret_value(), os.getenv("SWING_PUBLIC_PASSWORD", ""))
+            ciphertext = encrypt_key(request.consumer_key.get_secret_value(), storage_passphrase())
             BOOK.save_secret("kotak_consumer_key", ciphertext)
             key_saved = True
             message += " Key saved encrypted in the private paper database for later read-only updates."
+        except ValueError:
+            key_save_issue = "encryption_settings_missing"
+            message += " The key worked, but private storage is not ready."
         except Exception:
-            message += " Key could not be saved; use a portal password of at least 12 characters and check Supabase storage."
+            key_save_issue = "database_write_failed"
+            message += " The key worked, but Supabase could not save it."
     if connected and not storage_available:
         message += " History cannot load until Supabase paper storage is connected."
-    return JSONResponse({"connected": connected, "key_saved": key_saved, "message": message, "paper_only": True,
+    return JSONResponse({"connected": connected, "key_saved": key_saved, "key_save_issue": key_save_issue,
+                         "message": message, "paper_only": True,
                          "storage_available": storage_available,
                          "storage_reason": BOOK.reason if isinstance(BOOK, UnavailablePaperBook) else None,
                          "historical_symbol_count": len(remote_symbols()) if storage_available else 0,
@@ -319,6 +326,7 @@ def health():
             "storage_tls_mode": ("verify-full" if os.getenv("SUPABASE_DB_SSLROOTCERT") else "require")
             if storage_mode() == "supabase_postgres" else None,
             "kotak_key_configured": bool(configured_kotak_key()),
+            "kotak_key_saved": bool(saved_kotak_key()),
             "monitored_symbol_count": len(data_symbols()) if mode != "demo" else 0,
             "data_warning": warning}
 
@@ -395,7 +403,7 @@ def heatmap(limit: int = 1000):
 
 @app.get("/api/leaderboard")
 def leaderboard():
-    if hasattr(BOOK, "db"):
+    if isinstance(BOOK, PostgresPaperBook):
         cached = automation_status(BOOK).get("report")
         if cached:
             return {"source": "SCHEDULED HISTORICAL RESEARCH", "rows": cached["strategies"],

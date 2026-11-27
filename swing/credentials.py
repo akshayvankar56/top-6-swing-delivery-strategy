@@ -10,6 +10,26 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 _CONTEXT = b"swing-intelligence:kotak-consumer-key:v1"
 
 
+def storage_passphrase() -> str:
+    """Use two existing Render secrets; retain legacy portal-only decryption."""
+    portal = os.getenv("SWING_PUBLIC_PASSWORD", "")
+    database = os.getenv("SUPABASE_DB_PASSWORD", "")
+    if not portal:
+        raise ValueError("portal password is missing")
+    return f"supabase:{database}\0portal:{portal}" if len(database) >= 12 else portal
+
+
+def decrypt_saved_key(encoded: str) -> str:
+    current = storage_passphrase()
+    try:
+        return decrypt_key(encoded, current)
+    except Exception:
+        legacy = os.getenv("SWING_PUBLIC_PASSWORD", "")
+        if legacy == current:
+            raise
+        return decrypt_key(encoded, legacy)
+
+
 def _derive_key(password: str, salt: bytes) -> bytes:
     if len(password) < 12:
         raise ValueError("portal password must be at least 12 characters to save a broker key")

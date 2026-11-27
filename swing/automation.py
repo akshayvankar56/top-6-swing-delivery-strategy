@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, time
 from psycopg.types.json import Jsonb
 
 from .core import IST, STRATEGIES, backtest, signals, valid_symbol
-from .credentials import decrypt_key
+from .credentials import decrypt_saved_key
 from .market import KotakMarketData
 from .postgres_book import PostgresPaperBook
 from .settings import load_config
@@ -30,10 +30,9 @@ def open_remote_book() -> PostgresPaperBook:
 
 def load_key(book: PostgresPaperBook) -> str | None:
     encoded = book.load_secret("kotak_consumer_key")
-    password = os.getenv("SWING_PUBLIC_PASSWORD")
-    if encoded and password:
+    if encoded:
         try:
-            return decrypt_key(encoded, password)
+            return decrypt_saved_key(encoded)
         except Exception:
             pass
     return os.getenv("KOTAK_CONSUMER_KEY")
@@ -222,7 +221,7 @@ def _run_locked(book: PostgresPaperBook) -> None:
 
 
 def automation_status(book) -> dict:
-    if not hasattr(book, "db"):
+    if not isinstance(book, PostgresPaperBook):
         return {"available": False, "reason": "supabase_unavailable"}
     with book.db.cursor() as cur:
         cur.execute("SELECT last_started,last_finished,last_error,last_universe_attempt,last_research_run,report FROM swing_private.automation_state WHERE id=1")
