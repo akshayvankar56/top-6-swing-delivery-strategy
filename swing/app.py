@@ -99,15 +99,19 @@ def sync_kotak_history(request: KotakSyncRequest):
     try:
         provider = KotakMarketData(key)
         token = provider.resolve_equity_token(symbol)
-        end = datetime.now(IST)
-        bars = provider.historical(token, end - timedelta(days=540), end, "D")
-        if len(bars) < 220:
-            raise HTTPException(422, "Kotak returned fewer than 220 daily bars; no market data was saved")
-        BOOK.save_market_candles(symbol, token, bars, end)
-    except HTTPException:
-        raise
     except Exception:
-        raise HTTPException(502, "Kotak market-data sync failed; check the key, instrument, and provider availability") from None
+        raise HTTPException(502, "Kotak NSE cash equity lookup failed; check the symbol and provider") from None
+    end = datetime.now(IST)
+    try:
+        bars = provider.historical(token, end - timedelta(days=540), end, "D")
+    except Exception:
+        raise HTTPException(502, "Kotak daily candle download failed; check provider availability") from None
+    if len(bars) < 220:
+        raise HTTPException(422, "Kotak returned fewer than 220 daily bars; no market data was saved")
+    try:
+        BOOK.save_market_candles(symbol, token, bars, end)
+    except Exception:
+        raise HTTPException(503, "Supabase market-candle save failed; history was not activated") from None
     return {"loaded": True, "symbol": symbol, "candle_count": len(bars), "mode": "historical_research",
             "message": "Real Kotak daily history saved. These bars are unadjusted and do not prove a live feed or strategy profitability."}
 
