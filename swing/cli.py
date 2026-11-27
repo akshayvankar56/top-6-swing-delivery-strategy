@@ -5,7 +5,7 @@ import getpass
 import os
 from datetime import datetime, timedelta
 from pathlib import Path
-from .core import IST, import_csv, valid_symbol
+from .core import IST, PaperBook, import_csv, valid_symbol
 from .market import KotakMarketData, save_candles
 
 
@@ -21,6 +21,8 @@ def main():
     history.add_argument("--days", type=int, default=365)
     ranked = sub.add_parser("import-universe")
     ranked.add_argument("path", type=Path, help="CSV with symbol,token,market_cap_inr,sector,industry,isin")
+    backup = sub.add_parser("backup-journal")
+    backup.add_argument("destination", type=Path, help="new SQLite backup filename outside the repository for safekeeping")
     sub.add_parser("master")
     args = parser.parse_args()
     root = Path(os.getenv("SWING_DATA", "data"))
@@ -54,6 +56,10 @@ def main():
         with (root / "universe.csv").open("w", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore"); writer.writeheader(); writer.writerows(rows[:1000])
         print(f"Saved {min(1000,len(rows))} ranked rows from user-supplied data; source and point-in-time membership remain unverified")
+    elif args.command == "backup-journal":
+        book = PaperBook(os.getenv("SWING_DB", str(root / "swing.sqlite3")))
+        path = book.backup(args.destination)
+        print(f"Created private virtual-journal backup at {path}")
     elif args.command == "master":
         provider = KotakMarketData()
         rows = provider.instrument_master()

@@ -37,6 +37,10 @@ def test_paper_book_guards_and_persistence(tmp_path):
     trade = book.on_quote("ABC", 143, now)
     assert trade["reason"] == "stop or gap" and trade["net"] < 0
     assert not book.state()["positions"]
+    backup = book.backup(tmp_path / "journal-copy.db")
+    assert PaperBook(backup).state()["trades"][0]["symbol"] == "ABC"
+    with pytest.raises(FileExistsError):
+        book.backup(backup)
 
 
 def test_signal_and_backtest_are_research_only():

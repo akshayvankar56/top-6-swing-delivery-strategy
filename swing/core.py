@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import math
+import os
 import re
 import sqlite3
 from dataclasses import dataclass
@@ -219,6 +220,7 @@ class PaperBook:
         self.path = str(path)
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(self.path, check_same_thread=False)
+        os.chmod(self.path, 0o600)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript("""
@@ -234,6 +236,27 @@ class PaperBook:
         return {"cash": round(account["cash"], 2), "initial_cash": account["initial_cash"],
                 "positions": [dict(x) for x in self.db.execute("SELECT * FROM positions")],
                 "trades": [dict(x) for x in self.db.execute("SELECT * FROM trades ORDER BY id DESC LIMIT 100")]}
+
+    def backup(self, destination: str | Path) -> Path:
+        target = Path(destination)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.resolve() == Path(self.path).resolve():
+            raise ValueError("backup destination must differ from active database")
+        try:
+            descriptor = os.open(target, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+        except FileExistsError as error:
+            raise FileExistsError("backup already exists; choose a new filename") from error
+        os.close(descriptor)
+        try:
+            copy = sqlite3.connect(target)
+            try:
+                self.db.backup(copy)
+            finally:
+                copy.close()
+        except Exception:
+            target.unlink(missing_ok=True)
+            raise
+        return target
 
     def enter(self, symbol: str, price: float, stop: float, target: float, strategy: str, quote_time: datetime,
               now: datetime, max_age: int = 120, max_allocation: float = 25000, risk_fraction: float = .005,

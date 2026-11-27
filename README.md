@@ -20,6 +20,8 @@ python -m venv .venv
 
 Open the cloud environment's port 3000 HTTP preview after it is configured. `GET /api/health` and `/api/scan` are smoke checks. SQLite state lives at `data/swing.sqlite3`, which is ignored by Git. The server can be restarted without losing virtual ledger state. The browser is not responsible for running the market feed.
 
+To export a consistent virtual-journal backup, run `.venv/bin/python -m swing.cli backup-journal /workspace/shared/paper-journal-YYYY-MM-DD.db` with a new filename. The backup contains virtual account records and is private; do not commit it to GitHub. This local export is a stopgap until durable storage is chosen and tested. Cloud instance replacement may otherwise lose records created after the environment snapshot.
+
 For Windows, run `setup.bat`, then `start.bat` in a terminal. Close it with Ctrl+C. Python 3.11 or newer is required.
 
 ## Historical data
