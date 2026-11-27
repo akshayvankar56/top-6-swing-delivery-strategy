@@ -129,7 +129,18 @@ def run_cycle() -> None:
             if not cur.fetchone()["acquired"]:
                 return
         try:
-            _run_locked(book)
+            try:
+                _run_locked(book)
+            except Exception:
+                # Leave a visible, safe status if an unexpected provider or
+                # database error interrupts the cycle after it has started.
+                try:
+                    with book.db.cursor() as cur:
+                        cur.execute("""UPDATE swing_private.automation_state
+                            SET last_finished=%s,last_error='worker_cycle_failed' WHERE id=1""",
+                                    (datetime.now(IST),))
+                except Exception:
+                    pass  # A lost database connection cannot record its own failure.
         finally:
             with book.db.cursor() as cur:
                 cur.execute("SELECT pg_advisory_unlock(%s)", (_LOCK_ID,))

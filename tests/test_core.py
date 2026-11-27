@@ -351,6 +351,37 @@ def test_nifty500_universe_requires_validated_cash_equity_match(monkeypatch):
         automation.fetch_nifty500(SparseProvider(), datetime.now(IST))
 
 
+def test_unexpected_worker_failure_finishes_with_safe_status(monkeypatch):
+    import swing.automation as automation
+
+    class FakeCursor:
+        def __init__(self, statements):
+            self.statements = statements
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def execute(self, sql, params=()): self.statements.append((sql, params))
+        def fetchone(self): return {"acquired": True}
+
+    class FakeDatabase:
+        def __init__(self): self.statements = []; self.closed = False
+        def cursor(self): return FakeCursor(self.statements)
+        def close(self): self.closed = True
+
+    class FakeBook:
+        def __init__(self): self.db = FakeDatabase()
+
+    book = FakeBook()
+    monkeypatch.setattr(automation, "open_remote_book", lambda: book)
+    def fail_cycle(_): raise RuntimeError("provider detail must stay private")
+    monkeypatch.setattr(automation, "_run_locked", fail_cycle)
+    automation.run_cycle()
+
+    assert book.db.closed
+    assert any("worker_cycle_failed" in sql for sql, _ in book.db.statements)
+    assert not any("provider detail" in sql for sql, _ in book.db.statements)
+    assert any("pg_advisory_unlock" in sql for sql, _ in book.db.statements)
+
+
 def test_supabase_binding_never_silently_claims_remote_storage(tmp_path, monkeypatch):
     for name in ("SUPABASE_DB_HOST", "SUPABASE_DB_PORT", "SUPABASE_DB_USER", "SUPABASE_DB_NAME", "SUPABASE_DB_PASSWORD"):
         monkeypatch.delenv(name, raising=False)
