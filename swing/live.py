@@ -13,6 +13,7 @@ from pathlib import Path
 from .core import IST, PaperBook
 from .market import KotakMarketData
 from .settings import load_config
+from .storage import UnavailablePaperBook, open_book, storage_mode
 
 
 class QuoteStore:
@@ -75,7 +76,11 @@ def main():
     provider.authenticate(mobile, ucc, getpass.getpass("Current Kotak TOTP: "), getpass.getpass("Kotak MPIN: "))
     quotes = QuoteStore(os.getenv("SWING_DB", "data/swing.sqlite3"))
     config = load_config()
-    book = PaperBook(os.getenv("SWING_DB", "data/swing.sqlite3"), initial_cash=config["virtual_capital_inr"])
+    if storage_mode() == "incomplete_supabase_config":
+        raise SystemExit("Supabase settings are incomplete; live paper worker is paused")
+    book = open_book(os.getenv("SWING_DB", "data/swing.sqlite3"), initial_cash=config["virtual_capital_inr"])
+    if isinstance(book, UnavailablePaperBook):
+        raise SystemExit("Supabase database is unavailable; live paper worker is paused")
 
     def on_price(symbol: str, price: float, stamp: datetime):
         if quotes.ingest(symbol, price, stamp):

@@ -22,6 +22,11 @@ class KotakMarketData:
         from neo_api_client import NeoAPI
         self.client = NeoAPI(consumer_key=key, environment="prod")
 
+    def probe_consumer_key(self) -> bool:
+        """A real, read-only request; does not authenticate a trading session."""
+        result = self.client.scrip_master(exchange_segment="nse_cm")
+        return isinstance(result, str) and result.startswith("https://")
+
     def authenticate(self, mobile_number: str, ucc: str, totp: str, mpin: str) -> None:
         """Call with interactive inputs; never persist or log the codes."""
         login = self.client.totp_login(mobile_number=mobile_number, ucc=ucc, totp=totp)

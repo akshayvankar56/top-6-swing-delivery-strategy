@@ -6,18 +6,38 @@ from datetime import datetime
 from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, SecretStr
 
 from .core import STRATEGIES, PaperBook, backtest, import_csv, signals, valid_symbol
 from .demo import SYMBOLS, candles
 from .live import QuoteStore
 from .research import chronological_validation, confirmed_swings
 from .settings import load_config
+from .market import KotakMarketData
+from .storage import UnavailablePaperBook, open_book, storage_mode
 
 app = FastAPI(title="Swing Intelligence — Paper Only", version="0.1.0")
 DATA = Path(os.getenv("SWING_DATA", "data"))
 CONFIG = load_config()
-BOOK = PaperBook(os.getenv("SWING_DB", str(DATA / "swing.sqlite3")), initial_cash=CONFIG["virtual_capital_inr"])
+BOOK = open_book(os.getenv("SWING_DB", str(DATA / "swing.sqlite3")), initial_cash=CONFIG["virtual_capital_inr"])
+
+
+class KotakTestRequest(BaseModel):
+    consumer_key: SecretStr = Field(min_length=1, max_length=4096)
+
+
+@app.post("/api/kotak/test")
+def test_kotak(request: KotakTestRequest):
+    """One-shot, read-only probe. The key is never saved or returned."""
+    try:
+        connected = KotakMarketData(request.consumer_key.get_secret_value()).probe_consumer_key()
+    except Exception:
+        connected = False
+    message = ("Kotak market-data API connected: NSE cash instrument master responded. "
+               "Live WebSocket and TOTP/MPIN session are not tested." if connected else
+               "Kotak market-data check failed. Verify the consumer key and network access.")
+    from fastapi.responses import JSONResponse
+    return JSONResponse({"connected": connected, "message": message, "paper_only": True}, headers={"Cache-Control": "no-store"})
 
 
 def load(symbol: str):
@@ -45,7 +65,9 @@ def health():
     fresh = sum(q["fresh"] for q in quotes)
     return {"mode": "demo", "paper_only": True, "broker_connected": None,
             "live_feed_connected": None, "fresh_quotes": fresh, "quote_count": len(quotes), "live_trading_enabled": False,
-            "strategy_activation": "research_only", "data_warning": "Demo symbols use fictional candles; no live feed is connected."}
+            "strategy_activation": "research_only", "storage_mode": storage_mode(),
+            "storage_available": not isinstance(BOOK, UnavailablePaperBook),
+            "data_warning": "Demo symbols use fictional candles; no live feed is connected."}
 
 
 @app.get("/api/universe")

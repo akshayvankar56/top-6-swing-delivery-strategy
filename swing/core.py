@@ -225,9 +225,11 @@ class PaperBook:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS account(id INTEGER PRIMARY KEY CHECK(id=1), cash REAL NOT NULL, initial_cash REAL NOT NULL);
-            CREATE TABLE IF NOT EXISTS positions(symbol TEXT PRIMARY KEY, quantity INTEGER NOT NULL, entry REAL NOT NULL, stop REAL NOT NULL, target REAL NOT NULL, opened_at TEXT NOT NULL, strategy TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS positions(symbol TEXT PRIMARY KEY, quantity INTEGER NOT NULL, entry REAL NOT NULL, stop REAL NOT NULL, target REAL NOT NULL, opened_at TEXT NOT NULL, strategy TEXT NOT NULL, buy_rate REAL NOT NULL DEFAULT 0.0015);
             CREATE TABLE IF NOT EXISTS trades(id INTEGER PRIMARY KEY, symbol TEXT NOT NULL, quantity INTEGER NOT NULL, entry REAL NOT NULL, exit REAL NOT NULL, gross REAL NOT NULL, charges REAL NOT NULL, net REAL NOT NULL, reason TEXT NOT NULL, opened_at TEXT NOT NULL, closed_at TEXT NOT NULL, strategy TEXT NOT NULL);
         """)
+        if "buy_rate" not in {row[1] for row in self.db.execute("PRAGMA table_info(positions)")}:
+            self.db.execute("ALTER TABLE positions ADD COLUMN buy_rate REAL NOT NULL DEFAULT 0.0015")
         self.db.execute("INSERT OR IGNORE INTO account VALUES(1,?,?)", (initial_cash, initial_cash))
         self.db.commit()
 
@@ -278,7 +280,7 @@ class PaperBook:
                 raise ValueError("insufficient cash or risk budget")
             charge = quantity * price * buy_rate
             self.db.execute("UPDATE account SET cash=cash-? WHERE id=1", (quantity * price + charge,))
-            self.db.execute("INSERT INTO positions VALUES(?,?,?,?,?,?,?)", (symbol, quantity, price, stop, target, now.isoformat(), strategy))
+            self.db.execute("INSERT INTO positions VALUES(?,?,?,?,?,?,?,?)", (symbol, quantity, price, stop, target, now.isoformat(), strategy, buy_rate))
         return quantity
 
     def exit(self, symbol: str, price: float, reason: str, now: datetime, sell_rate: float = .0015, fixed_sell: float = 15) -> dict:
@@ -289,7 +291,7 @@ class PaperBook:
             if p is None:
                 raise ValueError("no open position")
             gross = p["quantity"] * (price - p["entry"])
-            charges = p["quantity"] * (p["entry"] * .0015 + price * sell_rate) + fixed_sell
+            charges = p["quantity"] * (p["entry"] * p["buy_rate"] + price * sell_rate) + fixed_sell
             net = gross - charges
             self.db.execute("UPDATE account SET cash=cash+? WHERE id=1", (p["quantity"] * price - p["quantity"] * price * sell_rate - fixed_sell,))
             self.db.execute("INSERT INTO trades(symbol,quantity,entry,exit,gross,charges,net,reason,opened_at,closed_at,strategy) VALUES(?,?,?,?,?,?,?,?,?,?,?)",

@@ -9,6 +9,7 @@ from swing.research import chronological_validation, confirmed_swings
 from swing.settings import load_config
 from swing.paper import PaperEngine
 from swing.market import save_candles
+from swing.storage import storage_mode, open_book, UnavailablePaperBook
 import importlib
 
 
@@ -145,3 +146,48 @@ def test_entry_price_rule_uses_next_actual_open(monkeypatch):
     assert backtest(bars, "momentum_burst")["count"] == 0
     bars[61] = Candle(start + timedelta(days=61), 101, 110, 99, 105, 100000)
     assert backtest(bars, "momentum_burst")["count"] == 1
+
+
+def test_kotak_button_endpoint_probes_without_exposing_key(monkeypatch):
+    module = importlib.import_module("swing.app")
+    seen = []
+    class FakeProvider:
+        def __init__(self, key):
+            seen.append(key)
+        def probe_consumer_key(self):
+            return True
+    monkeypatch.setattr(module, "KotakMarketData", FakeProvider)
+    client = TestClient(app)
+    response = client.post("/api/kotak/test", json={"consumer_key": "sample-private-key"})
+    assert response.status_code == 200 and response.json()["connected"] is True
+    assert seen == ["sample-private-key"]
+    assert "sample-private-key" not in response.text
+    assert response.headers["Cache-Control"] == "no-store"
+    class BrokenProvider(FakeProvider):
+        def probe_consumer_key(self):
+            raise RuntimeError("sample-private-key")
+    monkeypatch.setattr(module, "KotakMarketData", BrokenProvider)
+    response = client.post("/api/kotak/test", json={"consumer_key": "sample-private-key"})
+    assert response.json()["connected"] is False
+    assert "sample-private-key" not in response.text
+
+
+def test_supabase_binding_never_silently_claims_remote_storage(tmp_path, monkeypatch):
+    for name in ("SUPABASE_DB_HOST", "SUPABASE_DB_PORT", "SUPABASE_DB_USER", "SUPABASE_DB_NAME", "SUPABASE_DB_PASSWORD"):
+        monkeypatch.delenv(name, raising=False)
+    assert storage_mode() == "local_sqlite"
+    monkeypatch.setenv("SUPABASE_DB_HOST", "db.example.invalid")
+    assert storage_mode() == "incomplete_supabase_config"
+    monkeypatch.setenv("SUPABASE_DB_PORT", "5432")
+    monkeypatch.setenv("SUPABASE_DB_USER", "postgres")
+    monkeypatch.setenv("SUPABASE_DB_NAME", "postgres")
+    monkeypatch.setenv("SUPABASE_DB_PASSWORD", "test-only")
+    assert storage_mode() == "supabase_postgres"
+    import swing.postgres_book as postgres_module
+    def fail(**kwargs):
+        raise RuntimeError("test-only")
+    monkeypatch.setattr(postgres_module, "PostgresPaperBook", fail)
+    book = open_book(str(tmp_path / "should-not-create.db"))
+    assert isinstance(book, UnavailablePaperBook)
+    assert book.state()["cash"] is None
+    assert not (tmp_path / "should-not-create.db").exists()
