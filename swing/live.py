@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .core import IST, PaperBook
 from .market import KotakMarketData
+from .settings import load_config
 
 
 class QuoteStore:
@@ -39,6 +40,7 @@ class QuoteStore:
         for row in self.db.execute("SELECT * FROM live_quotes ORDER BY symbol"):
             obj = dict(row)
             obj["fresh"] = 0 <= (now - datetime.fromisoformat(obj["received_at"])).total_seconds() <= max_age
+            obj["exchange_time"] = obj.pop("received_at")
             rows.append(obj)
         return rows
 
@@ -72,11 +74,12 @@ def main():
         raise SystemExit("Set KOTAK_MOBILE_NUMBER and KOTAK_UCC in the process environment")
     provider.authenticate(mobile, ucc, getpass.getpass("Current Kotak TOTP: "), getpass.getpass("Kotak MPIN: "))
     quotes = QuoteStore(os.getenv("SWING_DB", "data/swing.sqlite3"))
-    book = PaperBook(os.getenv("SWING_DB", "data/swing.sqlite3"))
+    config = load_config()
+    book = PaperBook(os.getenv("SWING_DB", "data/swing.sqlite3"), initial_cash=config["virtual_capital_inr"])
 
     def on_price(symbol: str, price: float, stamp: datetime):
         if quotes.ingest(symbol, price, stamp):
-            book.on_quote(symbol, price, stamp)
+            book.on_quote(symbol, price, stamp, config["costs"]["sell_rate"], config["costs"]["sell_fixed_inr"])
 
     asyncio.run(provider.stream(mapping, on_price))
 

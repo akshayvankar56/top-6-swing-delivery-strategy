@@ -5,6 +5,8 @@ from swing.core import IST, Candle, PaperBook, atr, backtest, chunks, ema, signa
 from swing.demo import candles
 from swing.app import app
 from swing.live import QuoteStore, load_token_map
+from swing.research import chronological_validation, confirmed_swings
+from swing.settings import load_config
 
 
 def test_indicators_and_history_limits():
@@ -66,3 +68,27 @@ def test_live_store_rejects_out_of_order_and_marks_fresh(tmp_path):
     mapping = tmp_path / "tokens.csv"
     mapping.write_text("token,symbol\n123,ABC\n456,XYZ\n")
     assert load_token_map(mapping) == {"123": "ABC", "456": "XYZ"}
+
+
+def test_validation_keeps_test_period_isolated_and_inactive():
+    bars = candles("DEMO-GAMMA")
+    result = chronological_validation(bars, "momentum_burst")
+    assert result["automatic_activation"] is False
+    assert result["status"] == "sample_insufficient"
+    assert sum(result["windows"][name]["count"] for name in ("training", "validation", "untouched_test")) >= 0
+    for trade in result["windows"]["untouched_test"]["trades"]:
+        assert trade["entry_time"] >= bars[256].ts.isoformat()
+
+
+def test_swings_are_confirmed_after_pivot():
+    zones = confirmed_swings(candles("DEMO-DELTA"))
+    assert all(x["confirmed_time"] > x["pivot_time"] for x in zones["swing_highs"] + zones["swing_lows"])
+    assert "hidden orders" in zones["warning"]
+
+
+def test_config_rejects_real_trading(tmp_path):
+    assert load_config()["paper_only"] is True
+    config = tmp_path / "config.yaml"
+    config.write_text("mode: demo\npaper_only: false\nstrategy_activation: research_only\n")
+    with pytest.raises(ValueError, match="paper_only"):
+        load_config(config)

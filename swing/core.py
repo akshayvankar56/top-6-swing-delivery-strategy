@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import math
+import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -11,6 +12,10 @@ from zoneinfo import ZoneInfo
 
 IST = ZoneInfo("Asia/Kolkata")
 STRATEGIES = ("momentum_burst", "vcp", "price_action", "sector_momentum", "qulla_breakout", "liquidity_sweep")
+
+
+def valid_symbol(symbol: str) -> bool:
+    return bool(re.fullmatch(r"[A-Za-z0-9_-]{1,32}", symbol))
 
 
 @dataclass(frozen=True)
@@ -138,7 +143,8 @@ def import_csv(path: str | Path) -> list[Candle]:
 def backtest(bars: list[Candle], strategy: str, buy_rate: float = .0015, sell_rate: float = .0015,
              fixed_sell: float = 15, slippage: float = .001, max_hold: int = 15,
              initial_cash: float = 100000, max_allocation: float = 25000,
-             risk_fraction: float = .005) -> dict:
+             risk_fraction: float = .005, trade_from: datetime | None = None,
+             trade_until: datetime | None = None) -> dict:
     if strategy not in STRATEGIES:
         raise ValueError("unknown strategy")
     all_signals = signals(bars)
@@ -149,6 +155,10 @@ def backtest(bars: list[Candle], strategy: str, buy_rate: float = .0015, sell_ra
     i = 0
     while i < len(bars) - 1:
         signal = all_signals[i]
+        if trade_from and bars[i + 1].ts < trade_from:
+            i += 1; continue
+        if trade_until and bars[i + 1].ts > trade_until:
+            break
         if strategy not in signal["strategies"]:
             i += 1; continue
         entry_bar = bars[i + 1]
@@ -164,7 +174,11 @@ def backtest(bars: list[Candle], strategy: str, buy_rate: float = .0015, sell_ra
                        math.floor(cash * risk_fraction / (entry - stop + entry * buy_rate)))
         if quantity < 1:
             i += 1; continue
-        exit_i = min(i + max_hold, len(bars) - 1)
+        last_eligible = len(bars) - 1
+        if trade_until:
+            while last_eligible > i and bars[last_eligible].ts > trade_until:
+                last_eligible -= 1
+        exit_i = min(i + max_hold, last_eligible)
         exit_price = bars[exit_i].close * (1 - slippage)
         reason = "time"
         for j in range(i + 1, exit_i + 1):
@@ -260,12 +274,12 @@ class PaperBook:
             self.db.execute("DELETE FROM positions WHERE symbol=?", (symbol,))
         return dict(self.db.execute("SELECT * FROM trades ORDER BY id DESC LIMIT 1").fetchone())
 
-    def on_quote(self, symbol: str, price: float, now: datetime) -> dict | None:
+    def on_quote(self, symbol: str, price: float, now: datetime, sell_rate: float = .0015, fixed_sell: float = 15) -> dict | None:
         p = self.db.execute("SELECT * FROM positions WHERE symbol=?", (symbol,)).fetchone()
         if p is None:
             return None
         if price <= p["stop"]:
-            return self.exit(symbol, price, "stop or gap", now)
+            return self.exit(symbol, price, "stop or gap", now, sell_rate, fixed_sell)
         if price >= p["target"]:
-            return self.exit(symbol, price, "target", now)
+            return self.exit(symbol, price, "target", now, sell_rate, fixed_sell)
         return None

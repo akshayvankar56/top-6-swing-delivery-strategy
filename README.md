@@ -4,7 +4,7 @@ This repository runs an NSE equity swing **research and virtual portfolio** app 
 
 ## Current status
 
-The dashboard, six independent experimental pattern detectors, historical CSV import, Kotak read-only data adapter, daily historical chunking, persistent virtual ledger, single-symbol backtest, and SFeed quote worker are implemented. The dashboard starts in **fictional demo mode** and every demo series is labeled. Automated entries are disabled because no strategy has been validated with genuine out-of-sample data. The virtual ledger and quote exit handler are testable, but the dashboard has no order-entry endpoint.
+The dashboard, six independent experimental pattern detectors, confirmed swing zones, historical CSV import, Kotak read-only data adapter, daily historical chunking, persistent virtual ledger, single-symbol backtest, chronological research split, and SFeed quote worker are implemented. The dashboard starts in **fictional demo mode** and every demo series is labeled. Automated entries are disabled because no strategy has been validated with genuine out-of-sample data. The virtual ledger and quote exit handler are testable, but the dashboard has no order-entry endpoint.
 
 The following are **not yet verified or complete**: authenticated Kotak access, actual 1,000-stock coverage, market-cap ranking, corporate-action adjustment, sector/industry data, authoritative holiday schedule, exchange-timestamp fidelity, trading charge rates for your plan, walk-forward strategy validation, multi-symbol portfolio backtesting, actual live paper-entry automation, and two months of paper performance. No positive return or winning probability is claimed.
 
@@ -39,6 +39,8 @@ The API key alone permits the SDK's documented `historical_data`, `quotes`, and 
 
 The token shown is an SDK documentation example; confirm it against the fresh `nse_cm` master before use. A master file supplies instrument mapping, not market capitalization or historical universe membership. Imported data has no automatic split/bonus adjustment. Verify source, corporate actions, and completeness before interpreting results. Do not commit market data or account data to Git.
 
+If you have a permitted market-cap dataset, import a CSV with `symbol,token,market_cap_inr,sector,industry,isin` columns using `.venv/bin/python -m swing.cli import-universe /path/to/universe.csv`. The importer ranks and retains up to 1,000 rows. It cannot verify data licensing, ordinary equity eligibility, historical membership, or correctness of the token mapping; audit those before calling it the NSE top 1,000.
+
 ## Optional live market data worker
 
 Create an ignored `data/tokens.csv` with `token,symbol` columns using verified `nse_cm` instrument tokens. Set `KOTAK_CONSUMER_KEY`, `KOTAK_MOBILE_NUMBER`, and `KOTAK_UCC` in the environment. Start the worker in a separate terminal:
@@ -47,7 +49,7 @@ Create an ignored `data/tokens.csv` with `token,symbol` columns using verified `
 .venv/bin/python -m swing.live --tokens data/tokens.csv
 ```
 
-It prompts locally for the current TOTP and MPIN. The codes are never saved or sent to the dashboard. The worker subscribes through the official SFeed SDK, stores received quotes, and can close an existing **virtual** position when its stop or target is observed. There is no live order method. A quote is an observed sample, so a stop level is not a guaranteed fill. The SDK documents 3,000 subscriptions, but actual account capacity and 1,000-stock reliability require an authenticated test. Reauthentication after session expiry is manual. The worker currently uses local receipt time; this is not a verified exchange timestamp.
+It prompts locally for the current TOTP and MPIN. The codes are never saved or sent to the dashboard. The worker subscribes through the official SFeed SDK, stores received quotes, and can close an existing **virtual** position when its stop or target is observed. There is no live order method. A quote is an observed sample, so a stop level is not a guaranteed fill. The SDK documents 3,000 subscriptions, but actual account capacity and 1,000-stock reliability require an authenticated test. Reauthentication after session expiry is manual. Quotes with missing, old, or out-of-order exchange timestamps are discarded; real feed timestamp behavior still needs authenticated validation.
 
 ## Research rules and limitations
 

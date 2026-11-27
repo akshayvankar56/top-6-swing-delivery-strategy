@@ -77,7 +77,12 @@ class KotakMarketData:
                         token = str(message.instrument_token)
                         if token not in token_to_symbol or message.last_traded_price is None:
                             continue
-                        stamp = datetime.now(IST)
+                        epoch = message.last_update_time or message.last_trade_time
+                        if not epoch or epoch <= 0:
+                            continue
+                        stamp = datetime.fromtimestamp(epoch, IST)
+                        if abs((datetime.now(IST) - stamp).total_seconds()) > 120:
+                            continue
                         if stamp <= seen.get(token, datetime.min.replace(tzinfo=IST)):
                             continue
                         seen[token] = stamp
