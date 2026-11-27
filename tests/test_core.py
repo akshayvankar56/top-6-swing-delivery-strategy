@@ -344,11 +344,16 @@ def test_nifty500_universe_requires_validated_cash_equity_match(monkeypatch):
     monkeypatch.setattr(automation.urllib.request, "urlopen", lambda request, timeout: FakeResponse())
     result = automation.fetch_nifty500(FakeProvider(), datetime.now(IST))
     assert len(result) == 500 and result[0][0] == "STOCK000"
-    with pytest.raises(ValueError, match="enough"):
+    with pytest.raises(automation.UniverseError, match="nifty500_master_mismatch"):
         class SparseProvider(FakeProvider):
             def instrument_master(self):
                 return super().instrument_master()[:10]
         automation.fetch_nifty500(SparseProvider(), datetime.now(IST))
+    class BrokenProvider(FakeProvider):
+        def instrument_master(self):
+            raise RuntimeError("a private upstream response")
+    with pytest.raises(automation.UniverseError, match="kotak_master_failed"):
+        automation.fetch_nifty500(BrokenProvider(), datetime.now(IST))
 
 
 def test_unexpected_worker_failure_finishes_with_safe_status(monkeypatch):

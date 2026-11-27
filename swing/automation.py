@@ -22,6 +22,14 @@ NIFTY500_URLS = (
 _LOCK_ID = 793781234
 
 
+class UniverseError(RuntimeError):
+    """A public, credential-free reason that index expansion stopped."""
+
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(code)
+
+
 def open_remote_book() -> PostgresPaperBook:
     return PostgresPaperBook(host=os.environ["SUPABASE_DB_HOST"], port=int(os.environ["SUPABASE_DB_PORT"]),
                              user=os.environ["SUPABASE_DB_USER"], password=os.environ["SUPABASE_DB_PASSWORD"],
@@ -49,14 +57,17 @@ def fetch_nifty500(provider: KotakMarketData, now: datetime) -> list[tuple[str, 
         except Exception:
             continue
     if content is None:
-        raise RuntimeError("NIFTY 500 source unavailable")
+        raise UniverseError("nifty500_download_failed")
     index_rows = list(csv.DictReader(io.StringIO(content)))
     symbols = {row.get("Symbol", "").strip().upper(): row.get("Industry", "").strip()
                for row in index_rows if row.get("Series", "EQ").strip().upper() == "EQ"
                and valid_symbol(row.get("Symbol", "").strip())}
     if not 450 <= len(symbols) <= 550:
-        raise ValueError("NIFTY 500 constituent file failed validation")
-    instruments = provider.instrument_master()
+        raise UniverseError("nifty500_invalid_file")
+    try:
+        instruments = provider.instrument_master()
+    except Exception:
+        raise UniverseError("kotak_master_failed") from None
     eligible = {}
     for row in instruments:
         symbol = row.get("pSymbolName", "").upper()
@@ -65,7 +76,7 @@ def fetch_nifty500(provider: KotakMarketData, now: datetime) -> list[tuple[str, 
                 and str(row.get("pSymbol", "")).isdigit()):
             eligible[symbol] = str(row["pSymbol"])
     if len(eligible) < 400:
-        raise ValueError("Kotak NSE cash master did not match enough NIFTY 500 equities")
+        raise UniverseError("nifty500_master_mismatch")
     return [(symbol, eligible[symbol], sector) for symbol, sector in symbols.items() if symbol in eligible]
 
 
@@ -181,8 +192,10 @@ def _run_locked(book: PostgresPaperBook) -> None:
                         ON CONFLICT(symbol) DO UPDATE SET token=excluded.token,sector=excluded.sector,
                         source=excluded.source,source_date=excluded.source_date""",
                         [(symbol, token, sector, now.date()) for symbol, token, sector in constituents])
+        except UniverseError as error:
+            issues.append(error.code)
         except Exception:
-            issues.append("nifty500_source_unavailable_or_unverified")
+            issues.append("nifty500_expansion_failed")
     with book.db.cursor() as cur:
         cur.execute("""SELECT u.symbol,u.token,i.last_sync_at FROM swing_private.research_universe u
             LEFT JOIN swing_private.market_instruments i ON i.symbol=u.symbol
