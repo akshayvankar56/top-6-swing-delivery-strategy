@@ -154,11 +154,12 @@ async function refreshCore(){
 async function showAutomation(){
   try{
     const r=await get('/api/automation'),report=r.report||{},count=report.symbol_count||0,target=r.target_count||0;
+    const running=!!r.last_started&&(!r.last_finished||new Date(r.last_started)>new Date(r.last_finished));
     document.getElementById('last-check').textContent=r.last_research_run?when(r.last_research_run):'Waiting';
-    document.getElementById('progress-main').textContent=target?'Learning from '+count+' of '+target+' index stocks.':count?'Learning from '+count+' saved stocks.':'Waiting for the first automatic check.';
-    document.getElementById('progress-detail').textContent=r.last_research_run?'Last completed: '+when(r.last_research_run)+'. Results are saved for your next visit.':'The first result will appear after the next scheduled run.';
+    document.getElementById('progress-main').textContent=running?'Checking stocks now…':target?'Learning from '+count+' of '+target+' index stocks.':count?'Learning from '+count+' saved stocks.':keyReady?'Starting the first automatic check.':'Waiting for the first automatic check.';
+    document.getElementById('progress-detail').textContent=running?'The app is adding stocks and saving research results. You can leave this page.':r.last_research_run?'Last completed: '+when(r.last_research_run)+'. Results are saved for your next visit.':keyReady?'The first result will appear after the current check.':'Connect Kotak to begin automatic checks.';
     const alert=document.getElementById('progress-alert');
-    if(r.last_error){
+    if(r.last_error&&!(r.last_error==='kotak_key_not_saved'&&keyReady)){
       const message=r.last_error.includes('nifty500')?'The index stock list could not be loaded yet. Your saved stocks still work.':r.last_error==='kotak_key_not_saved'?'Save your Kotak key once to let updates continue.':'An automatic update had a problem. Your last saved results are still here.';
       notice('progress-alert',message,'info');
     }else{alert.hidden=true}
@@ -232,7 +233,7 @@ async function disconnectKotak(){
   try{const r=await fetch('/api/kotak/key',{method:'DELETE'});if(!r.ok)throw Error();const data=await r.json();sessionKey='';keyReady=!!data.environment_key_configured;notice('kotak-result',keyReady?'Saved key removed. A key is still set in the server settings.':'Saved key removed. Automatic price checks are paused.','info');await refreshCore()}catch(e){notice('kotak-result','Could not remove the key. Please try again.','bad')}
 }
 function showKeyForm(){editingKey=true;document.getElementById('kotak-form').hidden=false;document.getElementById('kotak-key').focus();document.getElementById('kotak-form').scrollIntoView({behavior:'smooth',block:'center'})}
-async function refreshAll(){await Promise.allSettled([refreshCore(),showAutomation(),showLeaderboard(),loadSavedQuotes()]);if(keyReady)checkCurrentQuotes()}
+async function refreshAll(){await refreshCore();await Promise.allSettled([showAutomation(),showLeaderboard(),loadSavedQuotes()]);if(keyReady)checkCurrentQuotes()}
 document.getElementById('kotak-form').addEventListener('submit',connectKotak);
 document.getElementById('sync-form').addEventListener('submit',addStock);
 document.getElementById('limit').addEventListener('change',refreshCore);

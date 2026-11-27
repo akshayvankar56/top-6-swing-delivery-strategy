@@ -94,6 +94,8 @@ class PostgresPaperBook:
         with self.db.cursor() as cur:
             cur.execute("""INSERT INTO swing_private.integration_secrets(name,ciphertext) VALUES(%s,%s)
                 ON CONFLICT(name) DO UPDATE SET ciphertext=excluded.ciphertext,saved_at=now()""", (name, ciphertext))
+            cur.execute("""UPDATE swing_private.automation_state SET last_error=NULL
+                WHERE id=1 AND last_error='kotak_key_not_saved'""")
 
     def load_secret(self, name: str) -> str | None:
         if name != "kotak_consumer_key":

@@ -9,7 +9,7 @@ import io
 import os
 from datetime import datetime, timedelta
 from pathlib import Path
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field, SecretStr
 
@@ -119,7 +119,7 @@ def disconnect_kotak_key():
 
 
 @app.post("/api/kotak/test")
-def test_kotak(request: KotakTestRequest):
+def test_kotak(request: KotakTestRequest, background_tasks: BackgroundTasks):
     """Probe and, on success, encrypt the read-only key in private Supabase."""
     try:
         connected = KotakMarketData(request.consumer_key.get_secret_value()).probe_consumer_key()
@@ -137,6 +137,8 @@ def test_kotak(request: KotakTestRequest):
             ciphertext = encrypt_key(request.consumer_key.get_secret_value(), storage_passphrase())
             BOOK.save_secret("kotak_consumer_key", ciphertext)
             key_saved = True
+            if isinstance(BOOK, PostgresPaperBook):
+                background_tasks.add_task(run_cycle)
             message += " Key saved encrypted in the private paper database for later read-only updates."
         except ValueError:
             key_save_issue = "encryption_settings_missing"

@@ -144,13 +144,15 @@ def _run_locked(book: PostgresPaperBook) -> None:
     key = load_key(book)
     if not key:
         with book.db.cursor() as cur:
-            cur.execute("UPDATE swing_private.automation_state SET last_error='kotak_key_not_saved' WHERE id=1")
+            cur.execute("""UPDATE swing_private.automation_state
+                SET last_error='kotak_key_not_saved',last_finished=%s WHERE id=1""", (datetime.now(IST),))
         return
     try:
         provider = KotakMarketData(key)
     except Exception:
         with book.db.cursor() as cur:
-            cur.execute("UPDATE swing_private.automation_state SET last_error='kotak_provider_unavailable' WHERE id=1")
+            cur.execute("""UPDATE swing_private.automation_state
+                SET last_error='kotak_provider_unavailable',last_finished=%s WHERE id=1""", (datetime.now(IST),))
         return
     issues = []
     with book.db.cursor() as cur:
