@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: swing-paper-portal
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: SWING_PUBLIC_MODE
+        value: "1"
+      - key: SWING_PUBLIC_USER
+        value: owner
+      - key: SWING_PUBLIC_PASSWORD
+        sync: false

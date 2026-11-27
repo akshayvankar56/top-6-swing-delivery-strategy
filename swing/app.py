@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import csv
+import base64
+import binascii
+import hmac
 import os
 from datetime import datetime
 from pathlib import Path
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field, SecretStr
 
 from .core import STRATEGIES, PaperBook, backtest, import_csv, signals, valid_symbol
@@ -20,6 +23,35 @@ app = FastAPI(title="Swing Intelligence — Paper Only", version="0.1.0")
 DATA = Path(os.getenv("SWING_DATA", "data"))
 CONFIG = load_config()
 BOOK = open_book(os.getenv("SWING_DB", str(DATA / "swing.sqlite3")), initial_cash=CONFIG["virtual_capital_inr"])
+
+
+@app.middleware("http")
+async def protect_public_site(request: Request, call_next):
+    if os.getenv("SWING_PUBLIC_MODE") == "1":
+        expected = os.getenv("SWING_PUBLIC_PASSWORD")
+        if not expected:
+            return JSONResponse({"detail": "Public access is not configured"}, status_code=503)
+        if request.url.path != "/healthz":
+            header = request.headers.get("Authorization", "")
+            try:
+                scheme, encoded = header.split(" ", 1)
+                username, password = base64.b64decode(encoded, validate=True).decode("utf-8").split(":", 1)
+                valid = (scheme.lower() == "basic" and
+                         hmac.compare_digest(username, os.getenv("SWING_PUBLIC_USER", "owner")) and
+                         hmac.compare_digest(password, expected))
+            except (ValueError, UnicodeDecodeError, binascii.Error):
+                valid = False
+            if not valid:
+                return JSONResponse({"detail": "Authentication required"}, status_code=401,
+                                    headers={"WWW-Authenticate": 'Basic realm="Swing Intelligence"', "Cache-Control": "no-store"})
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.get("/healthz")
+def public_health():
+    return {"ok": True}
 
 
 class KotakTestRequest(BaseModel):

@@ -2,6 +2,14 @@
 
 This repository runs an NSE equity swing **research and virtual portfolio** app in a cloud environment. It has no broker order code. Your existing Kotak Neo holdings are never read, transferred, or changed.
 
+## Public web dashboard on Render
+
+The repository includes a Docker image and a Render Blueprint that requests only a `free` web service. [Deploy this repository to Render](https://render.com/deploy?repo=https://github.com/akshayvankar56/top-6-swing-delivery-strategy), sign in, connect GitHub, and review the service before creating it. **Do not accept a paid plan or add a payment method merely to deploy this project.** If Render does not offer a free instance, stop and use another host. Set a strong `SWING_PUBLIC_PASSWORD` in Render's secret environment variable field; the public site refuses requests until it is set. The default username is `owner`. Do not put this password or a Kotak key into GitHub or chat.
+
+Render will assign the actual `https://…onrender.com` address after deployment. This repository cannot know or reserve it in advance. The URL is publicly reachable but the dashboard and APIs require the username and password over HTTPS. The only unauthenticated path is a minimal `/healthz` status check.
+
+This free web service is a **demo/research portal**, not an always-on market scanner. Free instances may sleep when idle, and local files can disappear on restart or redeploy. Add and verify the Supabase settings below before relying on paper records. Continuous SFeed monitoring needs an always-running worker, which this free web Blueprint does not create. Its cost and hosting must be decided separately before starting the two-month trial.
+
 ## Current status
 
 The dashboard, six independent experimental pattern detectors, confirmed swing zones, historical CSV import, Kotak read-only data adapter, daily historical chunking, virtual ledger, single-symbol backtest, chronological research split, research leaderboard, return heatmap, paper entry gate, and SFeed quote worker are implemented. The dashboard starts in **fictional demo mode** and every demo series is labeled. Automated entries are disabled because no strategy has been validated with genuine out-of-sample data. The virtual ledger, guarded entry engine, and quote exit handler are testable, but the dashboard has no order-entry endpoint. The entry engine requires an explicitly approved strategy, validated signal, fresh quote, exchange-open status, and net cost-aware reward threshold; this build never supplies those approvals automatically.

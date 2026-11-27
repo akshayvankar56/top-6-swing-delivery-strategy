@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+import base64
 import pytest
 from fastapi.testclient import TestClient
 from swing.core import IST, Candle, PaperBook, atr, backtest, chunks, ema, signals
@@ -191,3 +192,18 @@ def test_supabase_binding_never_silently_claims_remote_storage(tmp_path, monkeyp
     assert isinstance(book, UnavailablePaperBook)
     assert book.state()["cash"] is None
     assert not (tmp_path / "should-not-create.db").exists()
+
+
+def test_public_site_requires_password_before_exposing_dashboard(monkeypatch):
+    client = TestClient(app)
+    monkeypatch.setenv("SWING_PUBLIC_MODE", "1")
+    monkeypatch.delenv("SWING_PUBLIC_PASSWORD", raising=False)
+    assert client.get("/").status_code == 503
+    monkeypatch.setenv("SWING_PUBLIC_PASSWORD", "test-only-password")
+    assert client.get("/").status_code == 401
+    assert client.get("/api/portfolio").status_code == 401
+    assert client.get("/healthz").status_code == 200
+    token = base64.b64encode(b"owner:test-only-password").decode()
+    response = client.get("/", headers={"Authorization": f"Basic {token}"})
+    assert response.status_code == 200 and "kotak-form" in response.text
+    assert "test-only-password" not in response.text
