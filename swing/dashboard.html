@@ -204,8 +204,8 @@ async function connectKotak(event){
   try{
     const data=await post('/api/kotak/test',{consumer_key:key});
     if(!data.connected){notice('kotak-result','This key did not connect. Check it and try again.','bad');return}
-    sessionKey=key;
     if(!data.key_saved){const reason=data.key_save_issue==='database_write_failed'?'Supabase could not save the key.':'The portal could not protect the key with its current settings.';notice('kotak-result','Kotak connected, but '+reason+' The six saved stocks still work. Please try again after checking server settings.','bad');return}
+    sessionKey='';
     keyReady=true;
     editingKey=false;
     document.getElementById('kotak-form').hidden=true;
