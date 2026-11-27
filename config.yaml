@@ -1,0 +1,17 @@
+mode: demo
+paper_only: true
+virtual_capital_inr: 100000
+minimum_entry_price_exclusive: 100
+maximum_allocation_per_stock_inr: 25000
+risk_per_trade_fraction: 0.005
+maximum_open_positions: 8
+maximum_quote_age_seconds: 120
+hold_trading_days: 15
+strategy_activation: research_only
+# Trading costs vary by brokerage plan. Edit rates after verifying your Kotak statement.
+# Values below are illustrative research assumptions, not verified account charges.
+costs:
+  buy_rate: 0.0015
+  sell_rate: 0.0015
+  sell_fixed_inr: 15
+  slippage_rate_each_side: 0.001

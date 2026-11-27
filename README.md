@@ -1,0 +1,73 @@
+# Swing Intelligence — paper-only research foundation
+
+This repository runs an NSE equity swing **research and virtual portfolio** app in a cloud environment. It has no broker order code. Your existing Kotak Neo holdings are never read, transferred, or changed.
+
+## Current status
+
+The dashboard, six independent experimental pattern detectors, historical CSV import, Kotak read-only data adapter, daily historical chunking, persistent virtual ledger, single-symbol backtest, and SFeed quote worker are implemented. The dashboard starts in **fictional demo mode** and every demo series is labeled. Automated entries are disabled because no strategy has been validated with genuine out-of-sample data. The virtual ledger and quote exit handler are testable, but the dashboard has no order-entry endpoint.
+
+The following are **not yet verified or complete**: authenticated Kotak access, actual 1,000-stock coverage, market-cap ranking, corporate-action adjustment, sector/industry data, authoritative holiday schedule, exchange-timestamp fidelity, trading charge rates for your plan, walk-forward strategy validation, multi-symbol portfolio backtesting, actual live paper-entry automation, and two months of paper performance. No positive return or winning probability is claimed.
+
+## Run in this cloud environment
+
+```bash
+cd /workspace/top-6-swing-delivery-strategy
+python -m venv .venv
+.venv/bin/python -m pip install -e '.[test]'
+.venv/bin/python -m pytest -q
+.venv/bin/python -m uvicorn swing.app:app --host 0.0.0.0 --port 8000
+```
+
+Open the cloud environment's port 8000 preview if one is provided. `GET /api/health` and `/api/scan` are smoke checks. SQLite state lives at `data/swing.sqlite3`, which is ignored by Git. The server can be restarted without losing virtual ledger state. The browser is not responsible for running the market feed.
+
+For Windows, run `setup.bat`, then `start.bat` in a terminal. Close it with Ctrl+C. Python 3.11 or newer is required.
+
+## Historical data
+
+Import a vetted CSV with `timestamp,open,high,low,close,volume` columns and increasing timestamps:
+
+```bash
+.venv/bin/python -m swing.cli import-csv RELIANCE /path/to/RELIANCE.csv
+```
+
+The API key alone permits the SDK's documented `historical_data`, `quotes`, and `scrip_master` reads. After you configure `KOTAK_CONSUMER_KEY` securely in environment settings, the following fetches daily data in documented 180-day chunks:
+
+```bash
+.venv/bin/python -m swing.cli master
+.venv/bin/python -m swing.cli history RELIANCE 2885 --days 365
+```
+
+The token shown is an SDK documentation example; confirm it against the fresh `nse_cm` master before use. A master file supplies instrument mapping, not market capitalization or historical universe membership. Imported data has no automatic split/bonus adjustment. Verify source, corporate actions, and completeness before interpreting results. Do not commit market data or account data to Git.
+
+## Optional live market data worker
+
+Create an ignored `data/tokens.csv` with `token,symbol` columns using verified `nse_cm` instrument tokens. Set `KOTAK_CONSUMER_KEY`, `KOTAK_MOBILE_NUMBER`, and `KOTAK_UCC` in the environment. Start the worker in a separate terminal:
+
+```bash
+.venv/bin/python -m swing.live --tokens data/tokens.csv
+```
+
+It prompts locally for the current TOTP and MPIN. The codes are never saved or sent to the dashboard. The worker subscribes through the official SFeed SDK, stores received quotes, and can close an existing **virtual** position when its stop or target is observed. There is no live order method. A quote is an observed sample, so a stop level is not a guaranteed fill. The SDK documents 3,000 subscriptions, but actual account capacity and 1,000-stock reliability require an authenticated test. Reauthentication after session expiry is manual. The worker currently uses local receipt time; this is not a verified exchange timestamp.
+
+## Research rules and limitations
+
+The six detectors in `swing/core.py` are **testable adaptations**, not exact replications or endorsements. Each is independent; one matching detector can put a stock in the research list. All signals use completed bars and enter the backtest at the next bar's open. A historical entry must be strictly above ₹100. A same-bar stop and target collision takes the stop. Opening gaps use the open. Results deduct configurable illustrative buy/sell percentage costs, a fixed sell fee, and slippage, size positions by cash/allocation/risk, and limit holding to 15 bars. Results are single-symbol and cannot authorize automatic paper entries.
+
+| Detector | Current explicit rule | Public source |
+|---|---|---|
+| Momentum burst | 20-bar high break, volume >1.5× 20-bar mean, 20-bar return >8% | [Stockbee](https://stockbee.blogspot.com/) |
+| VCP | Contracting 15-bar ranges, 50 EMA >200 EMA, high break and volume expansion | [Minervini](https://www.minervini.com/) |
+| Price action | Reaction at 10-bar low with bullish close and lower-wick rejection | Public price-action concepts; precise Sunil Gurjar rule not yet sourced |
+| Sector momentum | Sector 20-bar return >4%, stock outperformance and volume expansion | Public sector-rotation concepts; precise Vivek Bajaj rule not yet sourced |
+| Qullamaggie breakout | 20-bar return >15%, tight 10-bar range, high break and volume expansion | [Qullamaggie](https://qullamaggie.com/) |
+| Liquidity sweep | Undercut of prior 10-bar low followed by recovery and above-average volume | General SMC price-action concept |
+
+The sector detector needs aligned sector closes, currently absent from the dashboard. No delivery-volume metric is inferred from ordinary volume. The EMA200 is a score factor for the scanner except the VCP trend rule. Current score weights are experimental and do not estimate profit probability. The demo's candles, prices, signals, and backtests are fictional. No methodology guarantees profit.
+
+## Security and next milestones
+
+Keep all Kotak credentials in the cloud environment's secure settings or enter transient TOTP/MPIN into the local worker prompt. Never paste them into chat or GitHub. The `.env.example` is only a list of names.
+
+Before live-data paper trading, we need a vetted top-1,000 universe with permitted market-cap data, correct NSE calendar and corporate-action treatment, verified brokerage charges, authenticated provider and feed tests, chronological out-of-sample validation with enough trades, and a recorded activation decision. Maintain a minimum two-month virtual journal. **Real-money trading is out of scope until you approve it in a separate future change.**
+
+Official provider references: [SDK](https://github.com/Kotak-Neo/kotak-neo-python), [historical API](https://github.com/Kotak-Neo/kotak-neo-python/blob/main/docs/functions/market_data/historical_data.md), [SFeed](https://github.com/Kotak-Neo/kotak-neo-python/blob/main/docs/functions/websocket/market_feed.md).
