@@ -11,3 +11,13 @@ services:
         value: owner
       - key: SWING_PUBLIC_PASSWORD
         sync: false
+      - key: SUPABASE_DB_HOST
+        value: aws-1-ap-southeast-1.pooler.supabase.com
+      - key: SUPABASE_DB_PORT
+        value: "5432"
+      - key: SUPABASE_DB_USER
+        value: postgres.ewtbbzjemofldvmmllhy
+      - key: SUPABASE_DB_NAME
+        value: postgres
+      - key: SUPABASE_DB_PASSWORD
+        sync: false
