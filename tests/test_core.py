@@ -177,6 +177,44 @@ def test_kotak_button_endpoint_probes_without_exposing_key(monkeypatch):
     assert "sample-private-key" not in response.text
 
 
+def test_kotak_history_replaces_demo_only_after_durable_save(monkeypatch):
+    module = importlib.import_module("swing.app")
+    saved = {}
+    bars = candles("DEMO-ALPHA")
+    class FakeBook:
+        def list_market_symbols(self):
+            return [{"symbol": "RELIANCE", "candle_count": len(bars)}] if saved else []
+        def save_market_candles(self, symbol, token, rows, synced_at):
+            saved.update(symbol=symbol, token=token, bars=rows)
+        def load_market_candles(self, symbol):
+            assert symbol == saved["symbol"]
+            return saved["bars"]
+        def state(self):
+            return {"cash": 100000, "positions": [], "trades": []}
+    class FakeProvider:
+        def __init__(self, key):
+            assert key == "sample-private-key"
+        def resolve_equity_token(self, symbol):
+            assert symbol == "RELIANCE"
+            return "123"
+        def historical(self, token, start, end, interval):
+            assert token == "123" and interval == "D"
+            return bars
+    monkeypatch.setattr(module, "BOOK", FakeBook())
+    monkeypatch.setattr(module, "KotakMarketData", FakeProvider)
+    client = TestClient(app)
+    assert client.get("/api/health").json()["mode"] == "demo"
+    response = client.post("/api/kotak/sync-history", json={"symbol": "RELIANCE", "consumer_key": "sample-private-key"})
+    assert response.status_code == 200 and response.json()["candle_count"] == len(bars)
+    assert "sample-private-key" not in response.text
+    assert client.get("/api/health").json()["mode"] == "kotak_historical_research"
+    assert client.get("/api/universe").json()["demo_symbols"] == []
+    scan = client.get("/api/scan").json()["research"]
+    assert len(scan) == 1 and scan[0]["symbol"] == "RELIANCE"
+    assert scan[0]["source"].startswith("KOTAK HISTORICAL")
+    assert client.get("/api/scan").json()["actionable"] == []
+
+
 def test_supabase_binding_never_silently_claims_remote_storage(tmp_path, monkeypatch):
     for name in ("SUPABASE_DB_HOST", "SUPABASE_DB_PORT", "SUPABASE_DB_USER", "SUPABASE_DB_NAME", "SUPABASE_DB_PASSWORD"):
         monkeypatch.delenv(name, raising=False)

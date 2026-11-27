@@ -8,7 +8,30 @@ import certifi
 import psycopg
 from psycopg.rows import dict_row
 
-from .core import IST, STRATEGIES
+from .core import Candle, IST, STRATEGIES, valid_symbol
+
+
+class StorageConnectionError(RuntimeError):
+    def __init__(self, reason: str):
+        self.reason = reason
+        super().__init__("Supabase connection failed")
+
+
+def safe_connection_reason(error: Exception) -> str:
+    """Classify failures without returning a DSN, username, or password."""
+    state = getattr(error, "sqlstate", None)
+    if state == "28P01":
+        return "authentication_failed"
+    if state == "42501":
+        return "permission_denied"
+    detail = str(error).lower()
+    if any(part in detail for part in ("name or service not known", "could not translate host", "temporary failure in name resolution")):
+        return "dns_unavailable"
+    if any(part in detail for part in ("certificate verify failed", "ssl error", "tls")):
+        return "tls_failed"
+    if any(part in detail for part in ("timed out", "timeout", "network is unreachable", "no route to host")):
+        return "network_unavailable"
+    return "connection_unavailable"
 
 
 class PostgresPaperBook:
@@ -17,8 +40,8 @@ class PostgresPaperBook:
             self.db = psycopg.connect(host=host, port=port, user=user, password=password, dbname=dbname,
                                       sslmode="verify-full", sslrootcert=certifi.where(), connect_timeout=10,
                                       application_name="swing-paper", row_factory=dict_row, autocommit=True)
-        except Exception:
-            raise RuntimeError("Supabase database connection failed; verify host, network access, and secure settings") from None
+        except Exception as error:
+            raise StorageConnectionError(safe_connection_reason(error)) from None
         try:
             with self.db.transaction():
                 with self.db.cursor() as cur:
@@ -37,9 +60,50 @@ class PostgresPaperBook:
                     opened_at TIMESTAMPTZ NOT NULL, closed_at TIMESTAMPTZ NOT NULL, strategy TEXT NOT NULL)""")
                     cur.execute("INSERT INTO swing_private.paper_account VALUES(1,%s,%s) ON CONFLICT(id) DO NOTHING",
                                 (initial_cash, initial_cash))
-        except Exception:
+                    cur.execute("""CREATE TABLE IF NOT EXISTS swing_private.market_candles(
+                        symbol TEXT NOT NULL, ts TIMESTAMPTZ NOT NULL, open DOUBLE PRECISION NOT NULL,
+                        high DOUBLE PRECISION NOT NULL, low DOUBLE PRECISION NOT NULL, close DOUBLE PRECISION NOT NULL,
+                        volume BIGINT NOT NULL, source TEXT NOT NULL, PRIMARY KEY(symbol,ts))""")
+                    cur.execute("""CREATE TABLE IF NOT EXISTS swing_private.market_instruments(
+                        symbol TEXT PRIMARY KEY, token TEXT NOT NULL, last_sync_at TIMESTAMPTZ NOT NULL)""")
+        except Exception as error:
             self.db.close()
-            raise RuntimeError("Supabase paper-journal initialization failed; verify database permissions") from None
+            raise StorageConnectionError(safe_connection_reason(error)) from None
+
+    def save_market_candles(self, symbol: str, token: str, bars: list[Candle], synced_at: datetime) -> None:
+        if not valid_symbol(symbol) or not token.isdigit() or not bars or synced_at.tzinfo is None:
+            raise ValueError("invalid market data")
+        with self.db.transaction():
+            with self.db.cursor() as cur:
+                cur.executemany("""INSERT INTO swing_private.market_candles
+                    (symbol,ts,open,high,low,close,volume,source) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)
+                    ON CONFLICT(symbol,ts) DO UPDATE SET open=excluded.open,high=excluded.high,low=excluded.low,
+                    close=excluded.close,volume=excluded.volume,source=excluded.source""",
+                    [(symbol, b.ts, b.open, b.high, b.low, b.close, b.volume, "KOTAK_HISTORICAL_UNADJUSTED") for b in bars])
+                cur.execute("""INSERT INTO swing_private.market_instruments(symbol,token,last_sync_at) VALUES(%s,%s,%s)
+                    ON CONFLICT(symbol) DO UPDATE SET token=excluded.token,last_sync_at=excluded.last_sync_at""",
+                    (symbol, token, synced_at))
+
+    def list_market_symbols(self) -> list[dict]:
+        with self.db.cursor() as cur:
+            cur.execute("""SELECT i.symbol,i.token,i.last_sync_at,COUNT(c.ts) AS candle_count,MAX(c.ts) AS latest_candle
+                FROM swing_private.market_instruments i LEFT JOIN swing_private.market_candles c ON c.symbol=i.symbol
+                GROUP BY i.symbol,i.token,i.last_sync_at ORDER BY i.symbol""")
+            rows = cur.fetchall()
+        for row in rows:
+            for key in ("last_sync_at", "latest_candle"):
+                if isinstance(row[key], datetime):
+                    row[key] = row[key].isoformat()
+        return rows
+
+    def load_market_candles(self, symbol: str) -> list[Candle]:
+        if not valid_symbol(symbol):
+            raise ValueError("invalid symbol")
+        with self.db.cursor() as cur:
+            cur.execute("""SELECT ts,open,high,low,close,volume FROM swing_private.market_candles
+                WHERE symbol=%s ORDER BY ts""", (symbol,))
+            rows = cur.fetchall()
+        return [Candle(r["ts"].astimezone(IST), r["open"], r["high"], r["low"], r["close"], r["volume"]) for r in rows]
 
     def state(self) -> dict:
         with self.db.cursor() as cur:

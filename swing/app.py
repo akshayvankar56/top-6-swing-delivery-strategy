@@ -6,13 +6,13 @@ import binascii
 import hmac
 import io
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field, SecretStr
 
-from .core import STRATEGIES, PaperBook, backtest, import_csv, signals, valid_symbol
+from .core import IST, STRATEGIES, PaperBook, backtest, import_csv, signals, valid_symbol
 from .demo import SYMBOLS, candles
 from .live import QuoteStore
 from .research import chronological_validation, confirmed_swings
@@ -59,6 +59,11 @@ class KotakTestRequest(BaseModel):
     consumer_key: SecretStr = Field(min_length=1, max_length=4096)
 
 
+class KotakSyncRequest(BaseModel):
+    symbol: str = Field(min_length=1, max_length=32)
+    consumer_key: SecretStr | None = None
+
+
 @app.post("/api/kotak/test")
 def test_kotak(request: KotakTestRequest):
     """One-shot, read-only probe. The key is never saved or returned."""
@@ -73,9 +78,61 @@ def test_kotak(request: KotakTestRequest):
     return JSONResponse({"connected": connected, "message": message, "paper_only": True}, headers={"Cache-Control": "no-store"})
 
 
+@app.post("/api/kotak/sync-history")
+def sync_kotak_history(request: KotakSyncRequest):
+    """One NSE cash equity per request; real bars must be durable before display."""
+    symbol = request.symbol.upper()
+    if not valid_symbol(symbol) or symbol.startswith("DEMO-"):
+        raise HTTPException(400, "invalid NSE equity symbol")
+    if not hasattr(BOOK, "save_market_candles"):
+        raise HTTPException(503, "Supabase paper database must be connected before market data can be saved")
+    key = request.consumer_key.get_secret_value() if request.consumer_key else os.getenv("KOTAK_CONSUMER_KEY")
+    if not key:
+        raise HTTPException(400, "Paste the consumer key or configure KOTAK_CONSUMER_KEY securely")
+    try:
+        provider = KotakMarketData(key)
+        token = provider.resolve_equity_token(symbol)
+        end = datetime.now(IST)
+        bars = provider.historical(token, end - timedelta(days=540), end, "D")
+        if len(bars) < 220:
+            raise HTTPException(422, "Kotak returned fewer than 220 daily bars; no market data was saved")
+        BOOK.save_market_candles(symbol, token, bars, end)
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(502, "Kotak market-data sync failed; check the key, instrument, and provider availability") from None
+    return {"loaded": True, "symbol": symbol, "candle_count": len(bars), "mode": "historical_research",
+            "message": "Real Kotak daily history saved. These bars are unadjusted and do not prove a live feed or strategy profitability."}
+
+
+def remote_symbols() -> list[str]:
+    if not hasattr(BOOK, "list_market_symbols"):
+        return []
+    return [row["symbol"] for row in BOOK.list_market_symbols() if row["candle_count"] >= 220]
+
+
+def imported_symbols() -> list[str]:
+    return [p.stem for p in (DATA / "candles").glob("*.csv") if valid_symbol(p.stem)] if (DATA / "candles").exists() else []
+
+
+def data_symbols() -> list[str]:
+    actual = list(dict.fromkeys(remote_symbols() + imported_symbols()))
+    return actual if actual else list(SYMBOLS)
+
+
+def market_mode() -> str:
+    if remote_symbols():
+        return "kotak_historical_research"
+    if imported_symbols():
+        return "imported_historical_research"
+    return "demo"
+
+
 def load(symbol: str):
     if not valid_symbol(symbol):
         raise HTTPException(400, "invalid symbol")
+    if symbol in remote_symbols():
+        return BOOK.load_market_candles(symbol), "KOTAK HISTORICAL · UNADJUSTED"
     if symbol in SYMBOLS:
         return candles(symbol), "SYNTHETIC DEMO"
     path = DATA / "candles" / f"{symbol}.csv"
@@ -96,18 +153,24 @@ def universe_rows() -> list[dict]:
 def health():
     quotes = QuoteStore(os.getenv("SWING_DB", str(DATA / "swing.sqlite3"))).snapshot()
     fresh = sum(q["fresh"] for q in quotes)
-    return {"mode": "demo", "paper_only": True, "broker_connected": None,
+    mode = market_mode()
+    warning = ("Demo symbols use fictional candles; no live feed is connected." if mode == "demo" else
+               "Historical research data is loaded. No live WebSocket feed or validated paper-entry strategy is connected.")
+    return {"mode": mode, "paper_only": True, "broker_connected": None,
             "live_feed_connected": None, "fresh_quotes": fresh, "quote_count": len(quotes), "live_trading_enabled": False,
             "strategy_activation": "research_only", "storage_mode": storage_mode(),
             "storage_available": not isinstance(BOOK, UnavailablePaperBook),
-            "data_warning": "Demo symbols use fictional candles; no live feed is connected."}
+            "storage_reason": BOOK.reason if isinstance(BOOK, UnavailablePaperBook) else None,
+            "kotak_key_configured": bool(os.getenv("KOTAK_CONSUMER_KEY")),
+            "monitored_symbol_count": len(data_symbols()) if mode != "demo" else 0,
+            "data_warning": warning}
 
 
 @app.get("/api/universe")
 def universe():
-    actual = [p.stem for p in (DATA / "candles").glob("*.csv")] if (DATA / "candles").exists() else []
+    actual = list(dict.fromkeys(remote_symbols() + imported_symbols()))
     rows = universe_rows()
-    return {"demo_symbols": SYMBOLS, "imported_symbols": actual, "ranked_universe": rows,
+    return {"demo_symbols": SYMBOLS if not actual else [], "imported_symbols": actual, "ranked_universe": rows,
             "top_1000_verified": False, "warning": "Market-cap ranking requires a licensed point-in-time source."}
 
 
@@ -122,15 +185,14 @@ def scan(limit: int = 100):
     if not 1 <= limit <= 1000:
         raise HTTPException(400, "limit must be between 1 and 1000")
     rows = []
-    imported = [p.stem for p in (DATA / "candles").glob("*.csv") if valid_symbol(p.stem)] if (DATA / "candles").exists() else []
     metadata = {r["symbol"]: r for r in universe_rows()}
-    for symbol in list(SYMBOLS) + imported:
+    for symbol in data_symbols():
         bars, source = load(symbol)
         if not bars:
             continue
         s = signals(bars)[-1]
         rows.append({"symbol": symbol, "source": source, "sector": metadata.get(symbol, {}).get("sector"), **s})
-    return {"as_of": "mixed sources; see row labels", "actionable": [], "research": sorted(rows, key=lambda r: r["score"], reverse=True)[:limit],
+    return {"as_of": "completed historical candles; see row sources", "actionable": [], "research": sorted(rows, key=lambda r: r["score"], reverse=True)[:limit],
             "warning": "No strategy is validated for automatic paper trading."}
 
 
@@ -152,10 +214,9 @@ def report_csv():
 def heatmap(limit: int = 1000):
     if not 1 <= limit <= 1000:
         raise HTTPException(400, "limit must be between 1 and 1000")
-    imported = [p.stem for p in (DATA / "candles").glob("*.csv") if valid_symbol(p.stem)] if (DATA / "candles").exists() else []
     metadata = {r["symbol"]: r for r in universe_rows()}
     rows = []
-    for symbol in list(SYMBOLS) + imported[:limit]:
+    for symbol in data_symbols()[:limit]:
         bars, source = load(symbol)
         if len(bars) < 22:
             continue
@@ -177,8 +238,7 @@ def heatmap(limit: int = 1000):
 
 @app.get("/api/leaderboard")
 def leaderboard():
-    imported = [p.stem for p in (DATA / "candles").glob("*.csv") if valid_symbol(p.stem)] if (DATA / "candles").exists() else []
-    symbols = imported if imported else list(SYMBOLS)
+    symbols = data_symbols()
     costs = CONFIG["costs"]
     rows = []
     for strategy in STRATEGIES:
@@ -195,7 +255,7 @@ def leaderboard():
                      "win_rate": round(wins / count, 3) if count else None,
                      "sum_single_stock_net_inr": round(sum(r["net_inr"] for r in reports), 2),
                      "automatic_paper_enabled": False})
-    return {"source": "IMPORTED HISTORICAL" if imported else "SYNTHETIC DEMO", "rows": rows,
+    return {"source": "HISTORICAL RESEARCH" if market_mode() != "demo" else "SYNTHETIC DEMO", "rows": rows,
             "warning": "Single-stock backtests are independent. Their P&L sum is not a capital-constrained portfolio result, nor out-of-sample evidence."}
 
 

@@ -27,6 +27,18 @@ class KotakMarketData:
         result = self.client.scrip_master(exchange_segment="nse_cm")
         return isinstance(result, str) and result.startswith("https://")
 
+    def resolve_equity_token(self, symbol: str) -> str:
+        """Resolve one exact NSE cash EQ share from the official scrip master."""
+        result = self.client.search_scrip(exchange_segment="nse_cm", symbol=symbol)
+        if not isinstance(result, list):
+            raise RuntimeError("Kotak scrip search did not return instruments")
+        matches = [row for row in result if row.get("pSymbolName", "").upper() == symbol.upper()
+                   and row.get("pGroup") == "EQ" and row.get("pExchSeg") == "nse_cm"
+                   and row.get("pSegment") == "CASH" and str(row.get("pTrdSymbol", "")).endswith("-EQ")]
+        if len(matches) != 1 or not str(matches[0].get("pSymbol", "")).isdigit():
+            raise RuntimeError("No unique NSE cash EQ instrument found")
+        return str(matches[0]["pSymbol"])
+
     def authenticate(self, mobile_number: str, ucc: str, totp: str, mpin: str) -> None:
         """Call with interactive inputs; never persist or log the codes."""
         login = self.client.totp_login(mobile_number=mobile_number, ucc=ucc, totp=totp)

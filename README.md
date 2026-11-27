@@ -8,7 +8,7 @@ The repository includes a Docker image and a Render Blueprint that requests only
 
 Render will assign the actual `https://…onrender.com` address after deployment. This repository cannot know or reserve it in advance. The URL is publicly reachable but the dashboard and APIs require the username and password over HTTPS. The only unauthenticated path is a minimal `/healthz` status check.
 
-This free web service is a **demo/research portal**, not an always-on market scanner. Free instances may sleep when idle, and local files can disappear on restart or redeploy. Add and verify the Supabase settings below before relying on paper records. Continuous SFeed monitoring needs an always-running worker, which this free web Blueprint does not create. Its cost and hosting must be decided separately before starting the two-month trial.
+This free web service is a **research portal**, not an always-on market scanner. Free instances may sleep when idle, and local files can disappear on restart or redeploy. Add and verify the Supabase settings below before relying on paper records. Continuous SFeed monitoring needs an always-running worker, which this free web Blueprint does not create. Its cost and hosting must be decided separately before starting the two-month trial.
 
 The scanner has a **Download CSV report** button. It exports the current research rows on demand, labels synthetic demo data, and does not claim to be an automated live-market report. Running the site on `localhost:3000` in Codex Cloud also does not guarantee 24/7 availability: the cloud task can stop or be replaced. For a genuine trading-day report, the Kotak market-data connection, verified universe, historical data, and a scheduler that runs independently of the browser still need to be set up and tested.
 
@@ -16,7 +16,7 @@ Observed in a local Docker smoke test: the idle Python server used about 57 MB p
 
 ## Current status
 
-The dashboard, six independent experimental pattern detectors, confirmed swing zones, historical CSV import, Kotak read-only data adapter, daily historical chunking, virtual ledger, single-symbol backtest, chronological research split, research leaderboard, return heatmap, paper entry gate, and SFeed quote worker are implemented. The dashboard starts in **fictional demo mode** and every demo series is labeled. Automated entries are disabled because no strategy has been validated with genuine out-of-sample data. The virtual ledger, guarded entry engine, and quote exit handler are testable, but the dashboard has no order-entry endpoint. The entry engine requires an explicitly approved strategy, validated signal, fresh quote, exchange-open status, and net cost-aware reward threshold; this build never supplies those approvals automatically.
+The dashboard, six independent experimental pattern detectors, confirmed swing zones, historical CSV import, Kotak read-only data adapter, daily historical chunking, virtual ledger, single-symbol backtest, chronological research split, research leaderboard, return heatmap, paper entry gate, and SFeed quote worker are implemented. The dashboard starts in **fictional demo mode** and every demo series is labeled. A Supabase-backed Kotak history sync can replace demo data one verified NSE cash EQ symbol at a time. Automated entries are disabled because no strategy has been validated with genuine out-of-sample data. The virtual ledger, guarded entry engine, and quote exit handler are testable, but the dashboard has no order-entry endpoint. The entry engine requires an explicitly approved strategy, validated signal, fresh quote, exchange-open status, and net cost-aware reward threshold; this build never supplies those approvals automatically.
 
 The following are **not yet verified or complete**: authenticated Kotak access, actual 1,000-stock coverage, market-cap ranking, corporate-action adjustment, sector/industry data, authoritative holiday schedule, exchange-timestamp fidelity, trading charge rates for your plan, walk-forward strategy validation, multi-symbol portfolio backtesting, actual live paper-entry automation, and two months of paper performance. No positive return or winning probability is claimed.
 
@@ -33,6 +33,14 @@ python -m venv .venv
 Open the cloud environment's port 3000 HTTP preview after it is configured. `GET /api/health` and `/api/scan` are smoke checks. SQLite state lives at `data/swing.sqlite3`, which is ignored by Git. The server can be restarted without losing virtual ledger state. The browser is not responsible for running the market feed.
 
 The dashboard's **Kotak market-data connection test** accepts a consumer key for one request to the official `scrip_master(exchange_segment="nse_cm")` SDK method. It reports success only when Kotak returns an HTTPS instrument-master URL. The key is sent to this backend for that request and is neither saved nor echoed in the response. This confirms only the read-only market-data request; it does not confirm TOTP/MPIN authentication, SFeed, 1,000 subscriptions, or order permissions. Do not paste the key into chat.
+
+### Leaving demo mode on the public portal
+
+1. In Render → `swing-paper-portal` → Environment, check that the five `SUPABASE_DB_*` values are present, especially the secret database password. The portal's **System health** must show `supabase_postgres (available)` before syncing. If unavailable, its safe reason code helps locate a DNS, password, TLS, or network issue without showing credentials.
+2. In **Kotak market data**, paste the consumer key and click **Test connection**. The test does not save the key. For each historical-data sync, paste it again into the second key field, or set `KOTAK_CONSUMER_KEY` as a secret Render environment variable and leave that field empty.
+3. Enter one NSE cash EQ symbol such as `RELIANCE` and click **Load historical data**. The backend resolves an exact cash equity instrument through Kotak, downloads daily historical candles, and saves them in Supabase. After at least 220 candles are stored, the badge changes to **PAPER ONLY · KOTAK HISTORY** and the scanner replaces demo symbols with synced real symbols. Add further symbols one at a time.
+
+Historical bars are unadjusted and this workflow does not create a live quote feed, scheduled reports, validated strategies, or automatic paper entries. The two-month paper performance period has not started. The public site stays protected by its separate Basic-auth password. Do not put either secret in GitHub or chat.
 
 ### Supabase journal
 
