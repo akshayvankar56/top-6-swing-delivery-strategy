@@ -69,6 +69,10 @@ def test_api_never_claims_live_or_actionable():
     leaderboard = client.get("/api/leaderboard").json()
     assert leaderboard["source"] == "SYNTHETIC DEMO"
     assert all(row["automatic_paper_enabled"] is False for row in leaderboard["rows"])
+    report = client.get("/api/report.csv")
+    assert report.status_code == 200 and "symbol,source" in report.text
+    assert "SYNTHETIC DEMO" in report.text
+    assert report.headers["X-Report-Status"] == "research-only-not-live-verified"
     assert "PAPER ONLY" in client.get("/").text
 
 

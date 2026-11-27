@@ -4,11 +4,12 @@ import csv
 import base64
 import binascii
 import hmac
+import io
 import os
 from datetime import datetime
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field, SecretStr
 
 from .core import STRATEGIES, PaperBook, backtest, import_csv, signals, valid_symbol
@@ -131,6 +132,20 @@ def scan(limit: int = 100):
         rows.append({"symbol": symbol, "source": source, "sector": metadata.get(symbol, {}).get("sector"), **s})
     return {"as_of": "mixed sources; see row labels", "actionable": [], "research": sorted(rows, key=lambda r: r["score"], reverse=True)[:limit],
             "warning": "No strategy is validated for automatic paper trading."}
+
+
+@app.get("/api/report.csv")
+def report_csv():
+    """A clearly labeled, on-demand research export; not a scheduled live report."""
+    output = io.StringIO()
+    fields = ["symbol", "source", "timestamp", "close", "score", "strategies", "status", "entry", "stop", "target"]
+    writer = csv.DictWriter(output, fieldnames=fields)
+    writer.writeheader()
+    for row in scan(limit=1000)["research"]:
+        writer.writerow({key: ", ".join(row[key]) if key == "strategies" else row.get(key) for key in fields})
+    return Response(output.getvalue(), media_type="text/csv", headers={
+        "Content-Disposition": 'attachment; filename="swing-research-report.csv"',
+        "X-Report-Status": "research-only-not-live-verified"})
 
 
 @app.get("/api/heatmap")
