@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
+import math
 import os
 import time
 import urllib.request
@@ -38,6 +39,34 @@ class KotakMarketData:
         if len(matches) != 1 or not str(matches[0].get("pSymbol", "")).isdigit():
             raise RuntimeError("No unique NSE cash EQ instrument found")
         return str(matches[0]["pSymbol"])
+
+    def quote_snapshot(self, token_to_symbol: dict[str, str]) -> list[dict]:
+        """Read current Kotak snapshots (up to 50); reject mismatched and invalid rows."""
+        if not token_to_symbol or len(token_to_symbol) > 50 or any(not t.isdigit() for t in token_to_symbol):
+            raise ValueError("1 to 50 numeric NSE cash tokens required")
+        reply = self.client.quotes(
+            instrument_tokens=[{"instrument_token": token, "exchange_segment": "nse_cm"} for token in token_to_symbol],
+            quote_type="all")
+        if not isinstance(reply, list):
+            raise RuntimeError("Kotak did not return quote rows")
+        rows = []
+        for item in reply:
+            if not isinstance(item, dict):
+                continue
+            token = str(item.get("exchange_token", ""))
+            if token not in token_to_symbol or item.get("exchange") != "nse_cm":
+                continue
+            try:
+                price = float(item["ltp"])
+                stamp = datetime.fromtimestamp(int(item["lstup_time"]), IST)
+            except (ValueError, TypeError, KeyError, OverflowError):
+                continue
+            if price <= 0 or not math.isfinite(price):
+                continue
+            age_seconds = (datetime.now(IST) - stamp).total_seconds()
+            rows.append({"symbol": token_to_symbol[token], "price": price, "quote_time": stamp.isoformat(),
+                         "fresh": 0 <= age_seconds <= 120, "age_seconds": round(age_seconds)})
+        return rows
 
     def authenticate(self, mobile_number: str, ucc: str, totp: str, mpin: str) -> None:
         """Call with interactive inputs; never persist or log the codes."""

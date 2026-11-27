@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 import math
+import os
 from datetime import datetime
 
-import certifi
 import psycopg
 from psycopg.rows import dict_row
 
@@ -37,8 +37,12 @@ def safe_connection_reason(error: Exception) -> str:
 class PostgresPaperBook:
     def __init__(self, *, host: str, port: int, user: str, password: str, dbname: str, initial_cash: float = 100000):
         try:
+            # Supabase's project certificate is not in the public certifi bundle.
+            # Use their documented encrypted default until its CA file is supplied.
+            ca_path = os.getenv("SUPABASE_DB_SSLROOTCERT")
             self.db = psycopg.connect(host=host, port=port, user=user, password=password, dbname=dbname,
-                                      sslmode="verify-full", sslrootcert=certifi.where(), connect_timeout=10,
+                                      sslmode="verify-full" if ca_path else "require", sslrootcert=ca_path,
+                                      connect_timeout=10,
                                       application_name="swing-paper", row_factory=dict_row, autocommit=True)
         except Exception as error:
             raise StorageConnectionError(safe_connection_reason(error)) from None

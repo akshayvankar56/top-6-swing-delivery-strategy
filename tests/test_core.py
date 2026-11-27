@@ -228,6 +228,33 @@ def test_kotak_token_resolver_accepts_only_exact_cash_equity():
     assert provider.resolve_equity_token("RELIANCE") == "2885"
 
 
+def test_kotak_snapshot_comparison_keeps_historical_score_separate(monkeypatch):
+    module = importlib.import_module("swing.app")
+    bars = candles("DEMO-ALPHA")
+    class FakeBook:
+        def list_market_symbols(self):
+            return [{"symbol": "RELIANCE", "token": "2885", "candle_count": len(bars)}]
+        def load_market_candles(self, symbol):
+            assert symbol == "RELIANCE"
+            return bars
+    class FakeProvider:
+        def __init__(self, key):
+            assert key == "sample-private-key"
+        def quote_snapshot(self, token_to_symbol):
+            assert token_to_symbol == {"2885": "RELIANCE"}
+            return [{"symbol": "RELIANCE", "price": bars[-1].close * 1.02,
+                     "quote_time": bars[-1].ts.isoformat(), "fresh": False, "age_seconds": 86400}]
+    monkeypatch.setattr(module, "BOOK", FakeBook())
+    monkeypatch.setattr(module, "KotakMarketData", FakeProvider)
+    response = TestClient(app).post("/api/kotak/compare-quotes", json={"consumer_key": "sample-private-key"})
+    assert response.status_code == 200
+    row = response.json()["rows"][0]
+    assert row["historical_score"] == signals(bars)[-1]["score"]
+    assert row["price_vs_close_pct"] == 2.0 and row["quote_fresh"] is False
+    assert response.json()["quote_stream_connected"] is False
+    assert "sample-private-key" not in response.text
+
+
 def test_supabase_binding_never_silently_claims_remote_storage(tmp_path, monkeypatch):
     for name in ("SUPABASE_DB_HOST", "SUPABASE_DB_PORT", "SUPABASE_DB_USER", "SUPABASE_DB_NAME", "SUPABASE_DB_PASSWORD"):
         monkeypatch.delenv(name, raising=False)
@@ -247,6 +274,25 @@ def test_supabase_binding_never_silently_claims_remote_storage(tmp_path, monkeyp
     assert isinstance(book, UnavailablePaperBook)
     assert book.state()["cash"] is None
     assert not (tmp_path / "should-not-create.db").exists()
+
+
+def test_supabase_pooler_uses_encrypted_default_and_optional_ca(monkeypatch):
+    import swing.postgres_book as postgres_module
+    captured = []
+    def capture(**kwargs):
+        captured.append(kwargs)
+        raise RuntimeError("test connection stop")
+    monkeypatch.setattr(postgres_module.psycopg, "connect", capture)
+    args = dict(host="pooler.example", port=5432, user="postgres.test", password="test-only", dbname="postgres")
+    monkeypatch.delenv("SUPABASE_DB_SSLROOTCERT", raising=False)
+    with pytest.raises(postgres_module.StorageConnectionError):
+        postgres_module.PostgresPaperBook(**args)
+    assert captured[-1]["sslmode"] == "require"
+    monkeypatch.setenv("SUPABASE_DB_SSLROOTCERT", "/tmp/supabase-ca.crt")
+    with pytest.raises(postgres_module.StorageConnectionError):
+        postgres_module.PostgresPaperBook(**args)
+    assert captured[-1]["sslmode"] == "verify-full"
+    assert captured[-1]["sslrootcert"] == "/tmp/supabase-ca.crt"
 
 
 def test_public_site_requires_password_before_exposing_dashboard(monkeypatch):

@@ -75,7 +75,14 @@ def test_kotak(request: KotakTestRequest):
                "Live WebSocket and TOTP/MPIN session are not tested." if connected else
                "Kotak market-data check failed. Verify the consumer key and network access.")
     from fastapi.responses import JSONResponse
-    return JSONResponse({"connected": connected, "message": message, "paper_only": True}, headers={"Cache-Control": "no-store"})
+    storage_available = hasattr(BOOK, "save_market_candles")
+    if connected and not storage_available:
+        message += " History cannot load until Supabase paper storage is connected."
+    return JSONResponse({"connected": connected, "message": message, "paper_only": True,
+                         "storage_available": storage_available,
+                         "storage_reason": BOOK.reason if isinstance(BOOK, UnavailablePaperBook) else None,
+                         "historical_symbol_count": len(remote_symbols()) if storage_available else 0,
+                         "quote_stream_connected": False}, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/kotak/sync-history")
@@ -103,6 +110,50 @@ def sync_kotak_history(request: KotakSyncRequest):
         raise HTTPException(502, "Kotak market-data sync failed; check the key, instrument, and provider availability") from None
     return {"loaded": True, "symbol": symbol, "candle_count": len(bars), "mode": "historical_research",
             "message": "Real Kotak daily history saved. These bars are unadjusted and do not prove a live feed or strategy profitability."}
+
+
+class KotakQuoteRequest(BaseModel):
+    consumer_key: SecretStr | None = None
+
+
+@app.post("/api/kotak/compare-quotes")
+def compare_kotak_quotes(request: KotakQuoteRequest):
+    """Compare read-only Kotak snapshots to completed-bar research scores."""
+    if not hasattr(BOOK, "list_market_symbols"):
+        raise HTTPException(503, "Supabase paper database must be connected before quote comparison")
+    key = request.consumer_key.get_secret_value() if request.consumer_key else os.getenv("KOTAK_CONSUMER_KEY")
+    if not key:
+        raise HTTPException(400, "Paste the consumer key or configure KOTAK_CONSUMER_KEY securely")
+    instruments = [row for row in BOOK.list_market_symbols() if row["candle_count"] >= 220][:50]
+    if not instruments:
+        raise HTTPException(409, "Load Kotak history for at least one symbol first")
+    token_to_symbol = {row["token"]: row["symbol"] for row in instruments}
+    try:
+        snapshots = KotakMarketData(key).quote_snapshot(token_to_symbol)
+    except Exception:
+        raise HTTPException(502, "Kotak quote snapshot failed; check key and provider availability") from None
+    by_symbol = {row["symbol"]: row for row in snapshots}
+    rows = []
+    for item in instruments:
+        symbol = item["symbol"]
+        bars = BOOK.load_market_candles(symbol)
+        if not bars:
+            continue
+        latest_signal = signals(bars)[-1]
+        quote = by_symbol.get(symbol)
+        if quote and quote["fresh"]:
+            QuoteStore(os.getenv("SWING_DB", str(DATA / "swing.sqlite3"))).ingest(symbol, quote["price"],
+                                                                              datetime.fromisoformat(quote["quote_time"]))
+        rows.append({"symbol": symbol, "historical_score": latest_signal["score"],
+                     "historical_signals": latest_signal["strategies"], "historical_close": bars[-1].close,
+                     "historical_bar_time": bars[-1].ts.isoformat(),
+                     "quote_price": quote["price"] if quote else None,
+                     "quote_time": quote["quote_time"] if quote else None,
+                     "quote_fresh": quote["fresh"] if quote else False,
+                     "quote_age_seconds": quote["age_seconds"] if quote else None,
+                     "price_vs_close_pct": round((quote["price"] / bars[-1].close - 1) * 100, 2) if quote else None})
+    return {"rows": rows, "queried_at": datetime.now(IST).isoformat(), "quote_stream_connected": False,
+            "warning": "Quote snapshots are read on demand. Historical scores use completed candles; intraday prices do not recompute or validate them. Stale quotes are labeled. No order or holdings API is called."}
 
 
 def remote_symbols() -> list[str]:
@@ -161,6 +212,8 @@ def health():
             "strategy_activation": "research_only", "storage_mode": storage_mode(),
             "storage_available": not isinstance(BOOK, UnavailablePaperBook),
             "storage_reason": BOOK.reason if isinstance(BOOK, UnavailablePaperBook) else None,
+            "storage_tls_mode": ("verify-full" if os.getenv("SUPABASE_DB_SSLROOTCERT") else "require")
+            if storage_mode() == "supabase_postgres" else None,
             "kotak_key_configured": bool(os.getenv("KOTAK_CONSUMER_KEY")),
             "monitored_symbol_count": len(data_symbols()) if mode != "demo" else 0,
             "data_warning": warning}
